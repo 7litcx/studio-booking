@@ -1,0 +1,5 @@
+export * from './studio.repository'
+export * from './service.repository'
+export * from './equipment.repository'
+export * from './booking.repository'
+export * from './review.repository'

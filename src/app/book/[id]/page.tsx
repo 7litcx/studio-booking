@@ -8,9 +8,10 @@ import { Button } from '../../../components/ui/button'
 import { Input } from '../../../components/ui/input'
 import { toast } from 'sonner'
 import { useLanguage } from '../../../lib/LanguageContext'
-import { getStudioAvailability, formatDate, getStudios, createBooking, Studio, getEquipment } from '../../../lib/availability'
+import { getStudioAvailability, formatDate, getStudios, createBooking, Studio, getEquipment, getBookings, Booking as StudioBooking } from '../../../lib/availability'
 import { supabase, isSupabaseConfigured } from '../../../lib/supabaseClient'
 import { useAuth } from '../../../lib/AuthContext'
+import { sendWhatsAppInvoice } from '../../../lib/whatsapp'
 
 const FALLBACK_EQUIPMENT_OPTIONS = [
   { id: 'e80a0a01-0000-0000-0000-000000000101', name: 'RED V-Raptor 8K VV', nameAr: 'كاميرا RED V-Raptor 8K VV', category: 'Cameras & Lenses', categoryAr: 'الكاميرات والعدسات', desc: 'Cinema camera', descAr: 'كاميرا سينمائية', price: 150, image: '', status: 'Available' },
@@ -107,7 +108,7 @@ export default function Booking() {
           console.error("Error loading studio in booking:", e)
         }
       }
-      const localStudios = getStudios()
+      const localStudios = await getStudios()
       setCurrentStudio(localStudios.find(s => s.id === id) || localStudios[0])
     }
     loadStudio()
@@ -119,6 +120,47 @@ export default function Booking() {
   const [duration, setDuration] = useState('1')
   const [selectedEquipment, setSelectedEquipment] = useState<string[]>([])
   const [equipmentOptions, setEquipmentOptions] = useState<any[]>(FALLBACK_EQUIPMENT_OPTIONS)
+  const [existingBookings, setExistingBookings] = useState<StudioBooking[]>([])
+
+  // Load existing studio bookings and subscribe to Realtime changes
+  useEffect(() => {
+    async function fetchStudioBookings() {
+      try {
+        const bookings = await getBookings()
+        setExistingBookings(bookings)
+      } catch (err) {
+        console.error("Error loading studio bookings:", err)
+      }
+    }
+    fetchStudioBookings()
+
+    if (isSupabaseConfigured && supabase) {
+      const channel = supabase
+        .channel('realtime:studio_bookings')
+        .on('postgres_changes', { event: '*', schema: 'public', table: 'bookings' }, () => {
+          fetchStudioBookings()
+        })
+        .subscribe()
+
+      return () => {
+        supabase.removeChannel(channel)
+      }
+    }
+  }, [])
+
+  // Helper to check if a specific time slot is already booked for this studio and date
+  const isTimeSlotBooked = (startTimeVal: string, durationHours: string) => {
+    if (!startTimeVal || !date) return false
+    const currentStudioId = id || '1'
+    const requestedSlots = generateTimeSlots(startTimeVal, durationHours)
+    
+    // Find active bookings for the same studio and same date
+    const bookedTimeSlotsForDate = existingBookings
+      .filter(b => String(b.studio_id) === String(currentStudioId) && b.booking_date === date && b.status !== 'Cancelled')
+      .flatMap(b => b.time_slots || [])
+
+    return requestedSlots.some(slot => bookedTimeSlotsForDate.includes(slot))
+  }
 
   useEffect(() => {
     async function loadEquipment() {
@@ -212,6 +254,11 @@ export default function Booking() {
       return
     }
 
+    if (isTimeSlotBooked(time, duration)) {
+      toast.error(language === 'ar' ? 'عذراً، هذه الفترة الزمنية تم حجزها بالفعل من قبل عميل آخر!' : 'Sorry, this time slot is already booked!')
+      return
+    }
+
     const total = calculateTotal()
     createBooking({
       studio_id: id || '1',
@@ -226,6 +273,28 @@ export default function Booking() {
     }).then((success) => {
       if (success) {
         toast.success(t('book.successMessage'))
+        
+        // Send PDF invoice via WhatsApp to the customer
+        try {
+          const bookingIdStr = typeof success === 'string' ? success : `BK-${Math.floor(1000 + Math.random() * 9000)}`
+          sendWhatsAppInvoice({
+            bookingId: bookingIdStr,
+            type: 'studio',
+            name,
+            email,
+            phone,
+            date,
+            time: `${time} (${duration} ${language === 'ar' ? 'ساعة/ساعات' : 'Hour(s)'})`,
+            total,
+            title: language === 'ar' ? (currentStudio?.nameAr || currentStudio?.name || '') : (currentStudio?.name || ''),
+            duration,
+            discount: couponDiscount,
+            lang: language as 'ar' | 'en'
+          })
+        } catch (err) {
+          console.error("Failed to send WhatsApp invoice:", err)
+        }
+
         setTimeout(() => {
           router.push('/dashboard')
         }, 1500)
@@ -383,11 +452,19 @@ export default function Booking() {
                         <option value="" disabled className="bg-background text-muted-foreground">
                           {language === 'ar' ? 'اختر وقت البدء' : 'Select start time'}
                         </option>
-                        {getTimeSlots(language).map((slot) => (
-                          <option key={slot.value} value={slot.value} className="bg-background text-foreground">
-                            {slot.label}
-                          </option>
-                        ))}
+                        {getTimeSlots(language).map((slot) => {
+                          const isBooked = isTimeSlotBooked(slot.value, duration)
+                          return (
+                            <option 
+                              key={slot.value} 
+                              value={slot.value} 
+                              disabled={isBooked}
+                              className={`bg-background ${isBooked ? 'text-rose-400 opacity-50 font-semibold' : 'text-foreground'}`}
+                            >
+                              {slot.label} {isBooked ? (language === 'ar' ? ' (محجوز 🔴)' : ' (Booked 🔴)') : ''}
+                            </option>
+                          )
+                        })}
                       </select>
                       <div className="absolute inset-y-0 right-4 flex items-center pointer-events-none text-muted-foreground">
                         <ChevronRight className="w-4 h-4 rotate-90" />

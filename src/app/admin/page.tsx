@@ -1,4 +1,5 @@
 "use client"
+// Updated Admin Dashboard with Service Time and Availability Management
 
 import { useState, useEffect } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
@@ -21,8 +22,11 @@ import {
   Camera,
   BarChart2,
   Download,
-  Clock
+  Clock,
+  Sparkles,
+  Languages
 } from 'lucide-react'
+import { translateArabicToEnglish } from '../../lib/translate'
 import { useLanguage } from '../../lib/LanguageContext'
 import * as XLSX from 'xlsx'
 import { 
@@ -38,9 +42,14 @@ import {
   getEquipment,
   saveEquipmentItem,
   deleteEquipmentItem,
-  getEquipmentBookings
+  getEquipmentBookings,
+  getServices,
+  saveServiceItem,
+  deleteServiceItem,
+  getServiceBookings,
+  createServiceBooking
 } from '../../lib/availability'
-import type { Studio, Booking, Coupon, EquipmentItem, EquipmentBooking } from '../../lib/availability'
+import type { Studio, Booking, Coupon, EquipmentItem, EquipmentBooking, ServiceItem, ServiceBooking } from '../../lib/availability'
 import { supabase, isSupabaseConfigured } from '../../lib/supabaseClient'
 import { Button } from '../../components/ui/button'
 import ProtectedRoute from '../../components/ProtectedRoute'
@@ -186,7 +195,8 @@ export default function Admin() {
 
   // Equipment bookings state
   const [equipmentBookings, setEquipmentBookings] = useState<EquipmentBooking[]>([])
-  const [bookingSubTab, setBookingSubTab] = useState<'studio' | 'equipment'>('studio')
+  const [serviceBookings, setServiceBookings] = useState<ServiceBooking[]>([])
+  const [bookingSubTab, setBookingSubTab] = useState<'studio' | 'equipment' | 'service'>('studio')
 
   // Equipment states
   const [equipment, setEquipment] = useState<EquipmentItem[]>([])
@@ -203,58 +213,122 @@ export default function Admin() {
   const [eqImage, setEqImage] = useState('')
   const [eqStatus, setEqStatus] = useState('Available')
 
+  // Services states
+  const [services, setServices] = useState<ServiceItem[]>([])
+  const [isServiceModalOpen, setIsServiceModalOpen] = useState(false)
+  const [editingService, setEditingService] = useState<ServiceItem | null>(null)
+
+  const [serviceId, setServiceId] = useState('')
+  const [serviceTitle, setServiceTitle] = useState('')
+  const [serviceTitleAr, setServiceTitleAr] = useState('')
+  const [serviceCategory, setServiceCategory] = useState('Photography')
+  const [serviceCategoryAr, setServiceCategoryAr] = useState('التصوير الفوتوغرافي')
+  const [servicePrice, setServicePrice] = useState(500)
+  const [servicePriceLabel, setServicePriceLabel] = useState('Per session')
+  const [servicePriceLabelAr, setServicePriceLabelAr] = useState('لكل جلسة')
+  const [serviceDesc, setServiceDesc] = useState('')
+  const [serviceDescAr, setServiceDescAr] = useState('')
+  const [serviceImage, setServiceImage] = useState('/services/product-photography.png')
+  const [serviceStatus, setServiceStatus] = useState('Available')
+  const [serviceDuration, setServiceDuration] = useState<number>(2)
+  const [serviceSlots, setServiceSlots] = useState<string[]>([
+    "09:00 AM - 12:00 PM",
+    "01:00 PM - 04:00 PM",
+    "05:00 PM - 08:00 PM"
+  ])
+  const [newServiceSlotInput, setNewServiceSlotInput] = useState('')
+
   useEffect(() => {
     async function loadAllData() {
-      // 1. Load bookings
-      const bList = await getBookings()
-      setBookings(bList)
-
-      // 2. Load coupons
-      const cList = await getCoupons()
-      setCoupons(cList)
-
-      // 4. Load equipment
-      const eqList = await getEquipment()
-      setEquipment(eqList)
-
-      // 5. Load equipment bookings
-      const eqBList = await getEquipmentBookings()
-      setEquipmentBookings(eqBList)
-
-      // 3. Load studios
-      if (isSupabaseConfigured && supabase) {
-        try {
-          const { data, error } = await supabase.from('studios').select('*').order('id', { ascending: true })
-          if (data && !error && data.length > 0) {
-            const mapped: Studio[] = data.map((s: any) => ({
-              id: String(s.id),
-              name: s.name,
-              nameAr: s.name_ar,
-              category: s.category,
-              categoryAr: s.category_ar,
-              desc: s.desc,
-              descAr: s.desc_ar,
-              price: Number(s.price),
-              capacity: Number(s.capacity),
-              rating: Number(s.rating || 5.0),
-              images: s.images || [],
-              amenities: s.amenities || [],
-              amenitiesAr: s.amenities_ar || [],
-              equipment: s.equipment || [],
-              equipmentAr: s.equipment_ar || [],
-              location: s.location || '',
-              locationAr: s.location_ar || ''
-            }))
-            setStudios(mapped)
-            return
+      const fetchStudios = async (): Promise<Studio[]> => {
+        if (isSupabaseConfigured && supabase) {
+          try {
+            const { data, error } = await supabase.from('studios').select('*').order('id', { ascending: true })
+            if (data && !error && data.length > 0) {
+              return data.map((s: any) => ({
+                id: String(s.id),
+                name: s.name,
+                nameAr: s.name_ar,
+                category: s.category,
+                categoryAr: s.category_ar,
+                desc: s.desc,
+                descAr: s.desc_ar,
+                price: Number(s.price),
+                capacity: Number(s.capacity),
+                rating: Number(s.rating || 5.0),
+                images: s.images || [],
+                amenities: s.amenities || [],
+                amenitiesAr: s.amenities_ar || [],
+                equipment: s.equipment || [],
+                equipmentAr: s.equipment_ar || [],
+                location: s.location || '',
+                locationAr: s.location_ar || ''
+              }))
+            }
+          } catch (e) {
+            console.error("Error loading studios in admin:", e)
           }
-        } catch (e) {
-          console.error("Error loading studios in admin:", e)
         }
+        return await getStudios()
       }
-      setStudios(getStudios())
+
+      try {
+        const [bList, cList, eqList, eqBList, sList, sBList, stList] = await Promise.all([
+          getBookings(),
+          getCoupons(),
+          getEquipment(),
+          getEquipmentBookings(),
+          getServices(),
+          getServiceBookings(),
+          fetchStudios()
+        ])
+
+        setBookings(bList)
+        setCoupons(cList)
+        setEquipment(eqList)
+        setEquipmentBookings(eqBList)
+        setServices(sList)
+        setServiceBookings(sBList)
+        setStudios(stList)
+      } catch (err) {
+        console.error("Error in parallel loadAllData:", err)
+      }
     }
+
     loadAllData()
+
+    // Real-time synchronization across all booking types
+    if (isSupabaseConfigured && supabase) {
+      const studioChannel = supabase
+        .channel('admin_realtime_bookings')
+        .on('postgres_changes', { event: '*', schema: 'public', table: 'bookings' }, async () => {
+          const fresh = await getBookings()
+          setBookings(fresh)
+        })
+        .subscribe()
+
+      const eqChannel = supabase
+        .channel('admin_realtime_eq_bookings')
+        .on('postgres_changes', { event: '*', schema: 'public', table: 'booking_equipment' }, async () => {
+          const freshEq = await getEquipmentBookings()
+          setEquipmentBookings(freshEq)
+        })
+        .subscribe()
+
+      const srvChannel = supabase
+        .channel('admin_realtime_srv_bookings')
+        .on('postgres_changes', { event: '*', schema: 'public', table: 'booking_services' }, async () => {
+          const freshSrv = await getServiceBookings()
+          setServiceBookings(freshSrv)
+        })
+        .subscribe()
+
+      return () => {
+        supabase.removeChannel(studioChannel)
+        supabase.removeChannel(eqChannel)
+        supabase.removeChannel(srvChannel)
+      }
+    }
   }, [])
 
   // Calculate dynamic customers and payments based on bookings
@@ -990,6 +1064,267 @@ export default function Admin() {
     }
   })
 
+  const filteredServiceBookings = serviceBookings.filter(b => {
+    const matchesSearch = (b.customer_name || '').toLowerCase().includes(searchQuery.toLowerCase()) ||
+      (b.customer_email || '').toLowerCase().includes(searchQuery.toLowerCase()) ||
+      (b.service_title || '').toLowerCase().includes(searchQuery.toLowerCase()) ||
+      (b.service_title_ar || '').toLowerCase().includes(searchQuery.toLowerCase()) ||
+      (b.id || '').toLowerCase().includes(searchQuery.toLowerCase())
+    if (!matchesSearch) return false
+
+    const { year, month } = getYearAndMonth(b.booking_date)
+    if (filterYear !== 'all' && String(year) !== filterYear) return false
+    if (filterMonth !== 'all' && String(month) !== filterMonth) return false
+    return true
+  }).map(b => {
+    return {
+      id: b.id || 'SRV-NEW',
+      customer: b.customer_name || 'Guest User',
+      email: b.customer_email || '',
+      serviceTitle: language === 'ar' ? (b.service_title_ar || b.service_title) : b.service_title,
+      bookingDate: b.booking_date,
+      timeSlot: b.time_slot || '',
+      revenue: b.total_price,
+      status: b.status || 'Confirmed'
+    }
+  })
+
+  const filteredServices = services.filter(s => 
+    (s.title || '').toLowerCase().includes(searchQuery.toLowerCase()) ||
+    (s.titleAr || '').toLowerCase().includes(searchQuery.toLowerCase()) ||
+    (s.category || '').toLowerCase().includes(searchQuery.toLowerCase()) ||
+    (s.categoryAr || '').toLowerCase().includes(searchQuery.toLowerCase())
+  )
+
+  const handleUpdateServiceBookingStatus = async (bookingId: string, newStatus: string) => {
+    setServiceBookings(prev => prev.map(b => b.id === bookingId ? { ...b, status: newStatus } : b))
+
+    if (isSupabaseConfigured && supabase) {
+      try {
+        const { error } = await supabase
+          .from('booking_services')
+          .update({ status: newStatus })
+          .eq('id', bookingId)
+        if (error) {
+          console.error("Error updating service booking status in Supabase:", error.message)
+          toast.error(language === 'ar' ? 'فشل تحديث حالة الحجز في قاعدة البيانات' : 'Failed to update status in database')
+          const original = await getServiceBookings()
+          setServiceBookings(original)
+        } else {
+          toast.success(language === 'ar' ? 'تم تحديث حالة حجز الخدمة بنجاح!' : 'Service booking status updated successfully!')
+        }
+      } catch (e) {
+        console.error("Error updating service booking status:", e)
+        const original = await getServiceBookings()
+        setServiceBookings(original)
+      }
+    } else {
+      if (typeof window !== 'undefined') {
+        const stored = localStorage.getItem("dynamic_service_bookings")
+        if (stored) {
+          try {
+            const list = JSON.parse(stored) as ServiceBooking[]
+            const updated = list.map(b => b.id === bookingId ? { ...b, status: newStatus } : b)
+            localStorage.setItem("dynamic_service_bookings", JSON.stringify(updated))
+          } catch(e) {}
+        }
+      }
+      toast.success(language === 'ar' ? 'تم تحديث حالة حجز الخدمة بنجاح!' : 'Service booking status updated successfully!')
+    }
+  }
+
+  const openAddServiceModal = () => {
+    setEditingService(null)
+    setServiceId(`srv-${Date.now()}`)
+    setServiceTitle('')
+    setServiceTitleAr('')
+    setServiceCategory('Photography')
+    setServiceCategoryAr('التصوير الفوتوغرافي')
+    setServicePrice(1000)
+    setServicePriceLabel('Per session')
+    setServicePriceLabelAr('لكل جلسة')
+    setServiceDesc('')
+    setServiceDescAr('')
+    setServiceImage('/services/product-photography.png')
+    setServiceStatus('Available')
+    setServiceDuration(2)
+    setServiceSlots(["09:00 AM - 12:00 PM", "01:00 PM - 04:00 PM", "05:00 PM - 08:00 PM"])
+    setNewServiceSlotInput('')
+    setIsServiceModalOpen(true)
+  }
+
+  const openEditServiceModal = (item: ServiceItem) => {
+    setEditingService(item)
+    setServiceId(item.id)
+    setServiceTitle(item.title)
+    setServiceTitleAr(item.titleAr || item.title)
+    setServiceCategory(item.category || 'Photography')
+    setServiceCategoryAr(item.categoryAr || 'التصوير الفوتوغرافي')
+    setServicePrice(item.price || 0)
+    setServicePriceLabel(item.priceLabel || 'Per session')
+    setServicePriceLabelAr(item.priceLabelAr || 'لكل جلسة')
+    setServiceDesc(item.desc || '')
+    setServiceDescAr(item.descAr || item.desc || '')
+    setServiceImage(item.image || '/services/product-photography.png')
+    setServiceStatus(item.status || 'Available')
+    setServiceDuration(item.durationHours || 2)
+    setServiceSlots(item.availableSlots && item.availableSlots.length > 0 ? item.availableSlots : ["09:00 AM - 12:00 PM", "01:00 PM - 04:00 PM", "05:00 PM - 08:00 PM"])
+    setNewServiceSlotInput('')
+    setIsServiceModalOpen(true)
+  }
+
+  const handleAddServiceSlot = (slotToAdd?: string) => {
+    const slot = (slotToAdd || newServiceSlotInput).trim()
+    if (!slot) return
+    if (serviceSlots.includes(slot)) {
+      toast.error(language === 'ar' ? 'هذه الفترة الزمنية مضافة مسبقاً' : 'This time slot is already added')
+      return
+    }
+    setServiceSlots([...serviceSlots, slot])
+    setNewServiceSlotInput('')
+  }
+
+  const handleRemoveServiceSlot = (indexToRemove: number) => {
+    setServiceSlots(serviceSlots.filter((_, idx) => idx !== indexToRemove))
+  }
+
+  const handleSaveService = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!serviceTitle.trim() || !serviceTitleAr.trim()) {
+      toast.error(language === 'ar' ? 'يرجى إدخال اسم الخدمة باللغتين العربية والإنجليزية' : 'Please enter service title in both English and Arabic')
+      return
+    }
+
+    const item: ServiceItem = {
+      id: serviceId,
+      title: serviceTitle,
+      titleAr: serviceTitleAr,
+      category: serviceCategory,
+      categoryAr: serviceCategoryAr,
+      price: Number(servicePrice),
+      priceLabel: servicePriceLabel,
+      priceLabelAr: servicePriceLabelAr,
+      desc: serviceDesc,
+      descAr: serviceDescAr || serviceDesc,
+      image: serviceImage || '/services/product-photography.png',
+      status: serviceStatus,
+      durationHours: Number(serviceDuration) || 2,
+      availableSlots: serviceSlots
+    }
+
+    const success = await saveServiceItem(item)
+    if (success) {
+      toast.success(language === 'ar' ? 'تم حفظ بيانات الخدمة بنجاح!' : 'Service saved successfully!')
+      const updatedList = await getServices()
+      setServices(updatedList)
+      setIsServiceModalOpen(false)
+    } else {
+      toast.error(language === 'ar' ? 'حدث خطأ أثناء حفظ الخدمة' : 'Failed to save service')
+    }
+  }
+
+  const handleDeleteService = async (id: string) => {
+    if (confirm(language === 'ar' ? 'هل أنت تأكد من رغبتك في حذف هذه الخدمة؟' : 'Are you sure you want to delete this service?')) {
+      const success = await deleteServiceItem(id)
+      if (success) {
+        toast.success(language === 'ar' ? 'تم حذف الخدمة بنجاح!' : 'Service deleted successfully!')
+        const updatedList = await getServices()
+        setServices(updatedList)
+      } else {
+        toast.error(language === 'ar' ? 'حدث خطأ أثناء حذف الخدمة' : 'Failed to delete service')
+      }
+    }
+  }
+
+  const [isTranslatingService, setIsTranslatingService] = useState(false)
+  const [isTranslatingEquipment, setIsTranslatingEquipment] = useState(false)
+
+  const handleTranslateService = async () => {
+    setIsTranslatingService(true)
+    try {
+      if (serviceTitleAr) {
+        const titleRes = await translateArabicToEnglish(serviceTitleAr)
+        if (titleRes) setServiceTitle(titleRes)
+      }
+      if (serviceDescAr) {
+        const descRes = await translateArabicToEnglish(serviceDescAr)
+        if (descRes) setServiceDesc(descRes)
+      }
+      if (servicePriceLabelAr && servicePriceLabelAr !== 'لكل جلسة') {
+        const priceRes = await translateArabicToEnglish(servicePriceLabelAr)
+        if (priceRes) setServicePriceLabel(priceRes)
+      }
+      toast.success(language === 'ar' ? 'تمت الترجمة إلى الإنجليزية بنجاح! ✨' : 'Translated to English successfully! ✨')
+    } catch (e) {
+      console.error(e)
+      toast.error(language === 'ar' ? 'فشلت الترجمة التلقائية' : 'Auto-translation failed')
+    } finally {
+      setIsTranslatingService(false)
+    }
+  }
+
+  const handleTranslateEquipment = async () => {
+    setIsTranslatingEquipment(true)
+    try {
+      if (eqNameAr) {
+        const res = await translateArabicToEnglish(eqNameAr)
+        if (res) setEqName(res)
+      }
+      if (eqDescAr) {
+        const res = await translateArabicToEnglish(eqDescAr)
+        if (res) setEqDesc(res)
+      }
+      toast.success(language === 'ar' ? 'تمت الترجمة إلى الإنجليزية بنجاح! ✨' : 'Translated to English successfully! ✨')
+    } catch (e) {
+      console.error(e)
+      toast.error(language === 'ar' ? 'فشلت الترجمة التلقائية' : 'Auto-translation failed')
+    } finally {
+      setIsTranslatingEquipment(false)
+    }
+  }
+
+  const [isTranslatingStudio, setIsTranslatingStudio] = useState(false)
+
+  const handleTranslateStudio = async () => {
+    setIsTranslatingStudio(true)
+    try {
+      if (studioNameAr) {
+        const res = await translateArabicToEnglish(studioNameAr)
+        if (res) setStudioName(res)
+      }
+      if (studioDescAr) {
+        const res = await translateArabicToEnglish(studioDescAr)
+        if (res) setStudioDesc(res)
+      }
+      if (studioLocationAr) {
+        const res = await translateArabicToEnglish(studioLocationAr)
+        if (res) setStudioLocation(res)
+      }
+      toast.success(language === 'ar' ? 'تمت الترجمة إلى الإنجليزية بنجاح! ✨' : 'Translated to English successfully! ✨')
+    } catch (e) {
+      console.error(e)
+      toast.error(language === 'ar' ? 'فشلت الترجمة التلقائية' : 'Auto-translation failed')
+    } finally {
+      setIsTranslatingStudio(false)
+    }
+  }
+
+  const handleServiceImageUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0]
+    if (!file) return
+    const reader = new FileReader()
+    reader.onloadend = () => {
+      if (typeof reader.result === 'string') {
+        setServiceImage(reader.result)
+      }
+    }
+    reader.readAsDataURL(file)
+  }
+
+  const handleRemoveServiceImage = () => {
+    setServiceImage('')
+  }
+
   const filteredCustomers = customers.filter(c => {
     // Search query filter
     const matchesSearch = c.name.toLowerCase().includes(searchQuery.toLowerCase()) || 
@@ -1470,6 +1805,7 @@ export default function Admin() {
               { id: 'bookings', label: t('admin.bookings'), icon: CalendarIcon },
               { id: 'studios', label: t('admin.studios'), icon: Video },
               { id: 'equipment', label: language === 'ar' ? 'المعدات' : 'Equipment', icon: Camera },
+              { id: 'services', label: language === 'ar' ? 'الخدمات' : 'Services', icon: Sparkles },
               { id: 'customers', label: t('admin.customers'), icon: Users },
               { id: 'billing', label: t('admin.payments'), icon: CreditCard },
               { id: 'coupons', label: t('admin.coupons'), icon: Ticket }
@@ -1650,6 +1986,14 @@ export default function Admin() {
                   >
                     {language === 'ar' ? 'حجوزات المعدات' : 'Equipment Bookings'}
                   </button>
+                  <button
+                    onClick={() => setBookingSubTab('service')}
+                    className={`pb-2 px-1 font-semibold text-sm transition-all border-b-2 cursor-pointer ${
+                      bookingSubTab === 'service' ? 'border-primary text-primary' : 'border-transparent text-muted-foreground'
+                    }`}
+                  >
+                    {language === 'ar' ? 'حجوزات الخدمات' : 'Service Bookings'}
+                  </button>
                 </div>
                 {bookingSubTab === 'studio' ? (
                   <div className="glass-card p-6 rounded-3xl overflow-x-auto">
@@ -1709,7 +2053,7 @@ export default function Admin() {
                       </tbody>
                     </table>
                   </div>
-                ) : (
+                ) : bookingSubTab === 'equipment' ? (
                   <div className="glass-card p-6 rounded-3xl overflow-x-auto">
                     <table className={`w-full text-sm min-w-[600px] ${language === 'ar' ? 'text-right' : 'text-left'}`}>
                       <thead>
@@ -1807,6 +2151,103 @@ export default function Admin() {
                                 <select
                                   value={booking.status?.toLowerCase().includes('pend') ? 'Pending' : booking.status}
                                   onChange={(e) => handleUpdateEquipmentBookingStatus(booking.id, e.target.value)}
+                                  className={`px-2.5 py-1 rounded-full text-xs font-semibold border bg-transparent hover:bg-foreground/[0.03] focus:outline-none transition-colors cursor-pointer ${
+                                    (booking.status || '').toLowerCase().includes('confirm') ? 'text-green-400 border-green-400/20 bg-green-400/10' :
+                                    (booking.status || '').toLowerCase().includes('complete') ? 'text-blue-400 border-blue-400/20 bg-blue-400/10' :
+                                    (booking.status || '').toLowerCase().includes('cancel') ? 'text-rose-400 border-rose-400/20 bg-rose-400/10' :
+                                    'text-yellow-400 border-yellow-400/20 bg-yellow-400/10'
+                                  }`}
+                                >
+                                  <option value="Pending" className="bg-[#18181b] text-yellow-400">{language === 'ar' ? 'قيد الانتظار' : 'Pending'}</option>
+                                  <option value="Confirmed" className="bg-[#18181b] text-green-400">{language === 'ar' ? 'مؤكد' : 'Confirmed'}</option>
+                                  <option value="Completed" className="bg-[#18181b] text-blue-400">{language === 'ar' ? 'مكتمل' : 'Completed'}</option>
+                                  <option value="Cancelled" className="bg-[#18181b] text-rose-400">{language === 'ar' ? 'ملغي' : 'Cancelled'}</option>
+                                </select>
+                              </td>
+                            </tr>
+                          )
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                ) : (
+                  <div className="glass-card p-6 rounded-3xl overflow-x-auto">
+                    <table className={`w-full text-sm min-w-[600px] ${language === 'ar' ? 'text-right' : 'text-left'}`}>
+                      <thead>
+                        <tr className="border-b border-border text-muted-foreground text-xs uppercase tracking-wider">
+                          <th className="pb-4 px-4 w-[15%]">{language === 'ar' ? 'رقم الحجز' : 'Booking ID'}</th>
+                          <th className="pb-4 px-4 w-[25%]">{language === 'ar' ? 'العميل' : 'Customer'}</th>
+                          <th className="pb-4 px-4 w-[25%]">{language === 'ar' ? 'الخدمة المحجوزة' : 'Service Booked'}</th>
+                          <th className="pb-4 px-4 w-[20%]">{language === 'ar' ? 'تاريخ الحجز' : 'Date / Time'}</th>
+                          <th className="pb-4 px-4 w-[10%]">{language === 'ar' ? 'المبلغ الإجمالي' : 'Total Revenue'}</th>
+                          <th className="pb-4 px-4 w-[5%]">{language === 'ar' ? 'الحالة' : 'Status'}</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-border">
+                        {filteredServiceBookings.map((booking) => {
+                          const customerParts = booking.customer.split(' | ')
+                          const customerName = customerParts[0]
+                          const customerPhone = customerParts[1] || ''
+
+                          return (
+                            <tr key={booking.id} className="hover:bg-foreground/5 transition-colors">
+                              {/* Booking ID */}
+                              <td className="py-4 px-4 font-mono text-xs" title={booking.id}>
+                                {booking.id ? (booking.id.startsWith('SRV-') ? booking.id : `SRV-${booking.id.substring(0, 8).toUpperCase()}`) : ''}
+                              </td>
+                              
+                              {/* Customer */}
+                              <td className="py-4 px-4">
+                                <div className="flex flex-col gap-0.5">
+                                  <span className="font-semibold text-foreground text-sm">{customerName}</span>
+                                  {customerPhone && (
+                                    <span className="text-xs text-muted-foreground font-mono" dir="ltr">
+                                      {customerPhone}
+                                    </span>
+                                  )}
+                                  {booking.email && (
+                                    <span className="text-xs text-muted-foreground/60 font-mono">
+                                      {booking.email}
+                                    </span>
+                                  )}
+                                </div>
+                              </td>
+                              
+                              {/* Service Booked */}
+                              <td className="py-4 px-4">
+                                <span className="bg-primary/10 text-primary border border-primary/20 px-3 py-1 rounded-lg text-xs font-semibold">
+                                  {booking.serviceTitle}
+                                </span>
+                              </td>
+                              
+                              {/* Date & Time */}
+                              <td className="py-4 px-4">
+                                <div className="flex w-full justify-start" dir={language === 'ar' ? 'rtl' : 'ltr'}>
+                                  <div className="flex flex-col gap-1 text-xs text-foreground font-semibold items-start" dir="ltr">
+                                    <span className="flex items-center gap-1.5">
+                                      <CalendarIcon className="w-3.5 h-3.5 text-primary shrink-0" />
+                                      {booking.bookingDate}
+                                    </span>
+                                    {booking.timeSlot && (
+                                      <span className="flex items-center gap-1.5 text-muted-foreground font-normal">
+                                        <Clock className="w-3.5 h-3.5 text-muted-foreground/75 shrink-0" />
+                                        {booking.timeSlot}
+                                      </span>
+                                    )}
+                                  </div>
+                                </div>
+                              </td>
+                              
+                              {/* Total Revenue */}
+                              <td className="py-4 px-4 font-bold text-foreground">
+                                ${booking.revenue ? Number(booking.revenue).toLocaleString() : '0'}
+                              </td>
+                              
+                              {/* Status */}
+                              <td className="py-4 px-4">
+                                <select
+                                  value={booking.status?.toLowerCase().includes('pend') ? 'Pending' : booking.status}
+                                  onChange={(e) => handleUpdateServiceBookingStatus(booking.id, e.target.value)}
                                   className={`px-2.5 py-1 rounded-full text-xs font-semibold border bg-transparent hover:bg-foreground/[0.03] focus:outline-none transition-colors cursor-pointer ${
                                     (booking.status || '').toLowerCase().includes('confirm') ? 'text-green-400 border-green-400/20 bg-green-400/10' :
                                     (booking.status || '').toLowerCase().includes('complete') ? 'text-blue-400 border-blue-400/20 bg-blue-400/10' :
@@ -2136,6 +2577,131 @@ export default function Admin() {
                             <Trash2 className="w-3.5 h-3.5" />
                           </button>
                         </div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </motion.div>
+            )}
+
+            {/* Services Tab Content */}
+            {activeTab === 'services' && (
+              <motion.div
+                initial={{ opacity: 0, y: 10 }}
+                animate={{ opacity: 1, y: 0 }}
+                className="space-y-6"
+              >
+                <div className="flex justify-between items-center">
+                  <h2 className="text-3xl font-cinematic font-bold">
+                    {language === 'ar' ? 'إدارة الخدمات' : 'Services Management'}
+                  </h2>
+                  <button 
+                    onClick={openAddServiceModal}
+                    className="bg-primary hover:bg-primary-velvet text-white rounded-full px-5 py-2.5 text-sm font-semibold flex items-center gap-2 cursor-pointer transition-colors shadow-lg shadow-primary/10"
+                  >
+                    <Plus className="w-4 h-4" /> {language === 'ar' ? 'إضافة خدمة جديدة' : 'Add New Service'}
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+                  {services.map((srv) => (
+                    <div key={srv.id} className="glass-card overflow-hidden rounded-2xl border border-border/50 flex flex-col hover:shadow-xl transition-all duration-300">
+                      <div className="relative h-48 w-full bg-zinc-900 overflow-hidden">
+                        <img 
+                          src={srv.image} 
+                          alt={srv.title} 
+                          className="w-full h-full object-cover hover:scale-105 transition-transform duration-500" 
+                        />
+                        <div className="absolute top-4 right-4 bg-black/60 backdrop-blur-md px-3 py-1 rounded-full text-xs font-semibold text-white">
+                          {language === 'ar' ? (srv.categoryAr || srv.category) : srv.category}
+                        </div>
+                      </div>
+                      
+                      <div className="p-6 flex-1 flex flex-col justify-between space-y-4">
+                        <div>
+                          <div className="flex justify-between items-start mb-2">
+                            <h3 className="text-xl font-bold text-foreground">
+                              {language === 'ar' ? (srv.titleAr || srv.title) : srv.title}
+                            </h3>
+                            <span className={`px-2 py-0.5 rounded text-xs font-semibold ${
+                              srv.status === 'Available' ? 'text-green-400 bg-green-400/10' :
+                              srv.status === 'Unavailable' ? 'text-rose-400 bg-rose-400/10' :
+                              'text-yellow-400 bg-yellow-400/10'
+                            }`}>
+                              {srv.status === 'Available' 
+                                ? (language === 'ar' ? 'متوفر' : 'Available') 
+                                : srv.status === 'Unavailable'
+                                ? (language === 'ar' ? 'غير متوفر حالياً' : 'Not Available')
+                                : (language === 'ar' ? 'تحت الصيانة' : 'Maintenance')}
+                            </span>
+                          </div>
+                          
+                          <p className="text-sm text-muted-foreground line-clamp-2">
+                            {language === 'ar' ? (srv.descAr || srv.desc) : srv.desc}
+                          </p>
+
+                          <div className="mt-4 flex flex-col gap-2 border-t border-border/40 pt-3 text-xs">
+                            <div className="flex justify-between items-center font-semibold">
+                              <span className="text-muted-foreground flex items-center gap-1">
+                                <Clock className="w-3.5 h-3.5 text-primary" />
+                                {language === 'ar' ? 'مدة الجلسة:' : 'Duration:'}
+                              </span>
+                              <span className="text-foreground font-bold">
+                                {srv.durationHours || 2} {language === 'ar' ? 'ساعات' : 'hours'}
+                              </span>
+                            </div>
+
+                            <div className="flex justify-between items-center font-semibold">
+                              <span className="text-muted-foreground">{language === 'ar' ? 'سعر الخدمة:' : 'Service Price:'}</span>
+                              <span className="text-primary font-bold text-base">
+                                {language === 'ar' 
+                                  ? `${srv.price} ر.س / ${srv.priceLabelAr || 'جلسة'}` 
+                                  : `${srv.price} SAR / ${srv.priceLabel || 'session'}`}
+                              </span>
+                            </div>
+
+                            {srv.availableSlots && srv.availableSlots.length > 0 && (
+                              <div className="pt-2 border-t border-border/20 space-y-1">
+                                <span className="text-[11px] text-muted-foreground block font-medium">
+                                  {language === 'ar' ? 'أوقات الحجز المتاحة:' : 'Available Time Slots:'}
+                                </span>
+                                <div className="flex flex-wrap gap-1">
+                                  {srv.availableSlots.map((slot, sIdx) => (
+                                    <span key={sIdx} className="bg-primary/10 text-primary border border-primary/20 text-[10px] font-semibold px-2 py-0.5 rounded-md">
+                                      {slot}
+                                    </span>
+                                  ))}
+                                </div>
+                              </div>
+                            )}
+                          </div>
+                        </div>
+
+                        <div className="flex flex-col gap-2 pt-2">
+                          <button
+                            onClick={() => handleOpenAvailability(srv.id, language === 'ar' ? (srv.titleAr || srv.title) : srv.title)}
+                            className="w-full py-2 px-3 bg-primary/10 hover:bg-primary/20 text-primary border border-primary/20 rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
+                          >
+                            <CalendarIcon className="w-3.5 h-3.5" />
+                            {language === 'ar' ? 'إدارة الأيام والأوقات المتاحة' : 'Manage Available Days & Times'}
+                          </button>
+                          <div className="flex gap-2">
+                            <button
+                              onClick={() => openEditServiceModal(srv)}
+                              className="flex-1 py-2 px-3 bg-foreground/5 hover:bg-foreground/10 text-foreground rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
+                            >
+                              <Edit3 className="w-3.5 h-3.5" />
+                              {language === 'ar' ? 'تعديل' : 'Edit'}
+                            </button>
+                            <button
+                              onClick={() => handleDeleteService(srv.id)}
+                              className="py-2 px-3 border border-rose-500/20 text-rose-500 hover:bg-rose-500 hover:text-white rounded-xl text-xs font-semibold flex items-center justify-center cursor-pointer transition-colors"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        </div>
+
                       </div>
                     </div>
                   ))}
@@ -2478,11 +3044,25 @@ export default function Admin() {
             >
               {/* Header */}
               <div className="flex items-center justify-between border-b border-zinc-100 pb-4">
-                <h3 className="text-xl font-cinematic font-bold text-zinc-900">
-                  {editingStudio 
-                    ? (language === 'ar' ? 'تعديل بيانات الاستوديو' : 'Edit Studio Details') 
-                    : (language === 'ar' ? 'إضافة استوديو جديد بالكامل' : 'Create New Studio')}
-                </h3>
+                <div className="flex items-center gap-3 flex-wrap">
+                  <h3 className="text-xl font-cinematic font-bold text-zinc-900">
+                    {editingStudio 
+                      ? (language === 'ar' ? 'تعديل بيانات الاستوديو' : 'Edit Studio Details') 
+                      : (language === 'ar' ? 'إضافة استوديو جديد بالكامل' : 'Create New Studio')}
+                  </h3>
+                  <button
+                    type="button"
+                    onClick={handleTranslateStudio}
+                    disabled={isTranslatingStudio}
+                    className="flex items-center gap-1.5 text-xs text-primary font-bold bg-primary/10 hover:bg-primary/20 px-3 py-1.5 rounded-full transition-all cursor-pointer disabled:opacity-50 border border-primary/20 shadow-sm"
+                    title={language === 'ar' ? 'ترجمة الاسم والوصف والموقع تلقائياً من العربية إلى الإنجليزية' : 'Auto translate name, description, and location from Arabic to English'}
+                  >
+                    <Languages className="w-3.5 h-3.5 text-primary" />
+                    {isTranslatingStudio 
+                      ? (language === 'ar' ? 'جاري الترجمة...' : 'Translating...') 
+                      : (language === 'ar' ? 'ترجمة آليّة للإنجليزية ✨' : 'Auto Translate ✨')}
+                  </button>
+                </div>
                 <button 
                   onClick={() => setIsStudioModalOpen(false)}
                   className="p-2 rounded-full hover:bg-zinc-100 transition-colors cursor-pointer"
@@ -2928,11 +3508,25 @@ export default function Admin() {
               className="relative w-full max-w-2xl my-8 overflow-hidden rounded-3xl bg-[#ffffff] border border-zinc-200 text-zinc-900 p-6 md:p-8 space-y-6 shadow-2xl"
             >
               <div className="flex items-center justify-between border-b border-zinc-100 pb-4">
-                <h3 className="text-xl font-cinematic font-bold text-zinc-900">
-                  {editingEquipment 
-                    ? (language === 'ar' ? 'تعديل المعدة' : 'Edit Equipment') 
-                    : (language === 'ar' ? 'إضافة معدة جديدة' : 'Add New Equipment')}
-                </h3>
+                <div className="flex items-center gap-3 flex-wrap">
+                  <h3 className="text-xl font-cinematic font-bold text-zinc-900">
+                    {editingEquipment 
+                      ? (language === 'ar' ? 'تعديل المعدة' : 'Edit Equipment') 
+                      : (language === 'ar' ? 'إضافة معدة جديدة' : 'Add New Equipment')}
+                  </h3>
+                  <button
+                    type="button"
+                    onClick={handleTranslateEquipment}
+                    disabled={isTranslatingEquipment}
+                    className="flex items-center gap-1.5 text-xs text-primary font-bold bg-primary/10 hover:bg-primary/20 px-3 py-1.5 rounded-full transition-all cursor-pointer disabled:opacity-50 border border-primary/20 shadow-sm"
+                    title={language === 'ar' ? 'ترجمة الاسم والوصف تلقائياً من العربية إلى الإنجليزية' : 'Auto translate name and description from Arabic to English'}
+                  >
+                    <Languages className="w-3.5 h-3.5 text-primary" />
+                    {isTranslatingEquipment 
+                      ? (language === 'ar' ? 'جاري الترجمة...' : 'Translating...') 
+                      : (language === 'ar' ? 'ترجمة آليّة للإنجليزية ✨' : 'Auto Translate ✨')}
+                  </button>
+                </div>
                 <button 
                   onClick={() => setIsEquipmentModalOpen(false)}
                   className="p-2 rounded-full hover:bg-zinc-100 transition-colors cursor-pointer"
@@ -3120,6 +3714,360 @@ export default function Admin() {
                     className="bg-primary hover:bg-primary-velvet text-white rounded-full px-8 h-10 cursor-pointer text-xs font-semibold shadow-lg shadow-primary/10"
                   >
                     {editingEquipment ? (language === 'ar' ? 'حفظ التعديلات' : 'Save Changes') : (language === 'ar' ? 'إضافة' : 'Add Gear')}
+                  </Button>
+                </div>
+              </form>
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
+
+      {/* Add / Edit Service Modal */}
+      <AnimatePresence>
+        {isServiceModalOpen && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm overflow-y-auto">
+            <motion.div
+              initial={{ opacity: 0, scale: 0.95, y: 20 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.95, y: 20 }}
+              className="relative w-full max-w-2xl my-8 overflow-hidden rounded-3xl bg-[#ffffff] border border-zinc-200 text-zinc-900 p-6 md:p-8 space-y-6 shadow-2xl"
+            >
+              <div className="flex items-center justify-between border-b border-zinc-100 pb-4">
+                <div className="flex items-center gap-3 flex-wrap">
+                  <h3 className="text-xl font-cinematic font-bold text-zinc-900">
+                    {editingService 
+                      ? (language === 'ar' ? 'تعديل الخدمة' : 'Edit Service') 
+                      : (language === 'ar' ? 'إضافة خدمة جديدة' : 'Add New Service')}
+                  </h3>
+                  <button
+                    type="button"
+                    onClick={handleTranslateService}
+                    disabled={isTranslatingService}
+                    className="flex items-center gap-1.5 text-xs text-primary font-bold bg-primary/10 hover:bg-primary/20 px-3 py-1.5 rounded-full transition-all cursor-pointer disabled:opacity-50 border border-primary/20 shadow-sm"
+                    title={language === 'ar' ? 'ترجمة الاسم والوصف تلقائياً من العربية إلى الإنجليزية' : 'Auto translate title and description from Arabic to English'}
+                  >
+                    <Languages className="w-3.5 h-3.5 text-primary" />
+                    {isTranslatingService 
+                      ? (language === 'ar' ? 'جاري الترجمة...' : 'Translating...') 
+                      : (language === 'ar' ? 'ترجمة آليّة للإنجليزية ✨' : 'Auto Translate ✨')}
+                  </button>
+                </div>
+                <button 
+                  onClick={() => setIsServiceModalOpen(false)}
+                  className="p-2 rounded-full hover:bg-zinc-100 transition-colors cursor-pointer"
+                >
+                  <X className="w-5 h-5 text-zinc-400 hover:text-zinc-700" />
+                </button>
+              </div>
+
+              <form onSubmit={handleSaveService} className="space-y-4 max-h-[70vh] overflow-y-auto pr-2">
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  <div className="space-y-2">
+                    <label className="text-xs font-bold uppercase tracking-wider text-zinc-500 block">
+                      {language === 'ar' ? 'معرف الخدمة (مثال: SRV-101)' : 'Service ID (e.g. SRV-101)'}
+                    </label>
+                    <input 
+                      type="text" 
+                      required
+                      disabled={!!editingService}
+                      value={serviceId}
+                      onChange={e => setServiceId(e.target.value)}
+                      className="w-full bg-zinc-50 border border-zinc-200 rounded-xl px-4 py-2.5 text-sm focus:outline-none focus:border-primary/50 text-zinc-900 font-mono disabled:opacity-50"
+                      placeholder="SRV-101"
+                    />
+                  </div>
+
+                  <div className="space-y-2">
+                    <label className="text-xs font-bold uppercase tracking-wider text-zinc-500 block">
+                      {language === 'ar' ? 'السعر (ر.س)' : 'Price (SAR)'}
+                    </label>
+                    <input 
+                      type="number" 
+                      required
+                      min="1"
+                      value={servicePrice}
+                      onChange={e => setServicePrice(Number(e.target.value))}
+                      className="w-full bg-zinc-50 border border-zinc-200 rounded-xl px-4 py-2.5 text-sm focus:outline-none focus:border-primary/50 text-zinc-900"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  <div className="space-y-2">
+                    <label className="text-xs font-bold uppercase tracking-wider text-zinc-500 block">
+                      {language === 'ar' ? 'اسم الخدمة بالإنجليزية' : 'Service Title (English)'}
+                    </label>
+                    <input 
+                      type="text" 
+                      required
+                      value={serviceTitle}
+                      onChange={e => setServiceTitle(e.target.value)}
+                      className="w-full bg-zinc-50 border border-zinc-200 rounded-xl px-4 py-2.5 text-sm focus:outline-none focus:border-primary/50 text-zinc-900"
+                      placeholder="e.g. Commercial Fashion Shoot"
+                    />
+                  </div>
+
+                  <div className="space-y-2">
+                    <label className="text-xs font-bold uppercase tracking-wider text-zinc-500 block">
+                      {language === 'ar' ? 'اسم الخدمة بالعربية' : 'Service Title (Arabic)'}
+                    </label>
+                    <input 
+                      type="text" 
+                      required
+                      value={serviceTitleAr}
+                      onChange={e => setServiceTitleAr(e.target.value)}
+                      className="w-full bg-zinc-50 border border-zinc-200 rounded-xl px-4 py-2.5 text-sm focus:outline-none focus:border-primary/50 text-zinc-900"
+                      placeholder="مثال: تصوير أزياء وتدشين مجموعات"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  <div className="space-y-2">
+                    <label className="text-xs font-bold uppercase tracking-wider text-zinc-500 block">
+                      {language === 'ar' ? 'الفئة' : 'Category'}
+                    </label>
+                    <select
+                      value={serviceCategory}
+                      onChange={e => {
+                        const val = e.target.value
+                        setServiceCategory(val)
+                        if (val === 'Photography') setServiceCategoryAr('التصوير الفوتوغرافي')
+                        else if (val === 'Production') setServiceCategoryAr('الإنتاج الفني')
+                        else if (val === 'Post-Production') setServiceCategoryAr('المونتاج والمعالجة')
+                        else if (val === 'Styling & Beauty') setServiceCategoryAr('الأزياء والمكياج')
+                      }}
+                      className="w-full bg-zinc-50 border border-zinc-200 rounded-xl px-4 py-2.5 text-sm focus:outline-none focus:border-primary/50 text-zinc-900"
+                    >
+                      <option value="Photography">{language === 'ar' ? 'التصوير الفوتوغرافي' : 'Photography'}</option>
+                      <option value="Production">{language === 'ar' ? 'الإنتاج الفني' : 'Production'}</option>
+                      <option value="Post-Production">{language === 'ar' ? 'المونتاج والمعالجة' : 'Post-Production'}</option>
+                      <option value="Styling & Beauty">{language === 'ar' ? 'الأزياء والمكياج' : 'Styling & Beauty'}</option>
+                    </select>
+                  </div>
+
+                  <div className="space-y-2">
+                    <label className="text-xs font-bold uppercase tracking-wider text-zinc-500 block">
+                      {language === 'ar' ? 'حالة الخدمة' : 'Status'}
+                    </label>
+                    <select
+                      value={serviceStatus}
+                      onChange={e => setServiceStatus(e.target.value)}
+                      className="w-full bg-zinc-50 border border-zinc-200 rounded-xl px-4 py-2.5 text-sm focus:outline-none focus:border-primary/50 text-zinc-900"
+                    >
+                      <option value="Available">{language === 'ar' ? 'متوفر' : 'Available'}</option>
+                      <option value="Unavailable">{language === 'ar' ? 'غير متوفر حالياً' : 'Not Available Currently'}</option>
+                    </select>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  <div className="space-y-2">
+                    <label className="text-xs font-bold uppercase tracking-wider text-zinc-500 block">
+                      {language === 'ar' ? 'وحدة السعر بالإنجليزية (مثال: Per session)' : 'Price Label (EN)'}
+                    </label>
+                    <input 
+                      type="text" 
+                      value={servicePriceLabel}
+                      onChange={e => setServicePriceLabel(e.target.value)}
+                      className="w-full bg-zinc-50 border border-zinc-200 rounded-xl px-4 py-2.5 text-sm focus:outline-none focus:border-primary/50 text-zinc-900"
+                      placeholder="e.g. Per session"
+                    />
+                  </div>
+
+                  <div className="space-y-2">
+                    <label className="text-xs font-bold uppercase tracking-wider text-zinc-500 block">
+                      {language === 'ar' ? 'وحدة السعر بالعربية (مثال: لكل جلسة)' : 'Price Label (AR)'}
+                    </label>
+                    <input 
+                      type="text" 
+                      value={servicePriceLabelAr}
+                      onChange={e => setServicePriceLabelAr(e.target.value)}
+                      className="w-full bg-zinc-50 border border-zinc-200 rounded-xl px-4 py-2.5 text-sm focus:outline-none focus:border-primary/50 text-zinc-900"
+                      placeholder="مثال: لكل جلسة"
+                    />
+                  </div>
+                </div>
+
+                {/* Time & Duration Slot Management */}
+                <div className="bg-zinc-50 border border-zinc-200/80 rounded-2xl p-4 space-y-4">
+                  <div className="flex items-center justify-between">
+                    <label className="text-xs font-bold uppercase tracking-wider text-zinc-700 flex items-center gap-1.5">
+                      <Clock className="w-4 h-4 text-primary" />
+                      {language === 'ar' ? 'إدارة وقت الجلسة والفترات الزمنية المتاحة' : 'Session Duration & Time Slot Management'}
+                    </label>
+                  </div>
+
+                  <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                    <div className="space-y-1.5 md:col-span-1">
+                      <label className="text-[11px] font-semibold text-zinc-600 block">
+                        {language === 'ar' ? 'مدة الجلسة (بالساعات)' : 'Duration (Hours)'}
+                      </label>
+                      <div className="relative">
+                        <input 
+                          type="number"
+                          step="0.5"
+                          min="0.5"
+                          value={serviceDuration}
+                          onChange={e => setServiceDuration(Number(e.target.value))}
+                          className="w-full bg-white border border-zinc-200 rounded-xl px-3 py-2 text-sm focus:outline-none focus:border-primary/50 text-zinc-900 font-semibold"
+                          placeholder="2"
+                        />
+                        <span className="absolute left-3 top-1/2 -translate-y-1/2 text-xs text-zinc-400 font-semibold pointer-events-none" dir="ltr">
+                          {language === 'ar' ? 'ساعة' : 'hrs'}
+                        </span>
+                      </div>
+                    </div>
+
+                    <div className="space-y-1.5 md:col-span-2">
+                      <label className="text-[11px] font-semibold text-zinc-600 block">
+                        {language === 'ar' ? 'إضافة فترة زمنية مخصصة' : 'Add Custom Time Slot'}
+                      </label>
+                      <div className="flex gap-2">
+                        <input 
+                          type="text"
+                          value={newServiceSlotInput}
+                          onChange={e => setNewServiceSlotInput(e.target.value)}
+                          placeholder={language === 'ar' ? 'مثال: 09:00 AM - 12:00 PM' : 'e.g. 09:00 AM - 12:00 PM'}
+                          className="flex-1 bg-white border border-zinc-200 rounded-xl px-3 py-2 text-xs focus:outline-none focus:border-primary/50 text-zinc-900"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => handleAddServiceSlot()}
+                          className="bg-primary hover:bg-primary-velvet text-white rounded-xl px-3 text-xs font-semibold shrink-0 cursor-pointer transition-colors"
+                        >
+                          {language === 'ar' ? '+ إضافة' : '+ Add'}
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Active Slots list & Presets */}
+                  <div className="space-y-2 pt-2 border-t border-zinc-200/60">
+                    <label className="text-[11px] font-semibold text-zinc-500 block">
+                      {language === 'ar' ? 'الفترات الزمنية المفعلة لهذه الخدمة:' : 'Active Time Slots for this service:'}
+                    </label>
+                    <div className="flex flex-wrap gap-2">
+                      {serviceSlots.length > 0 ? (
+                        serviceSlots.map((slot, idx) => (
+                          <span 
+                            key={idx} 
+                            className="bg-white border border-zinc-200 text-zinc-800 text-xs font-semibold px-3 py-1.5 rounded-xl flex items-center gap-2 shadow-xs group"
+                          >
+                            <Clock className="w-3 h-3 text-primary" />
+                            <span>{slot}</span>
+                            <button
+                              type="button"
+                              onClick={() => handleRemoveServiceSlot(idx)}
+                              className="text-zinc-400 hover:text-rose-600 transition-colors p-0.5 rounded-full hover:bg-rose-50 cursor-pointer"
+                            >
+                              <X className="w-3 h-3" />
+                            </button>
+                          </span>
+                        ))
+                      ) : (
+                        <span className="text-xs text-zinc-400 italic">
+                          {language === 'ar' ? 'لا توجد فترات زمنية محددة' : 'No time slots configured'}
+                        </span>
+                      )}
+                    </div>
+
+                    {/* Quick Presets */}
+                    <div className="flex items-center gap-1.5 flex-wrap pt-1 text-[11px] text-zinc-500">
+                      <span className="font-semibold">{language === 'ar' ? 'إضافة سريعة:' : 'Quick Presets:'}</span>
+                      {["09:00 AM - 12:00 PM", "01:00 PM - 04:00 PM", "05:00 PM - 08:00 PM", "10:00 AM - 02:00 PM", "03:00 PM - 07:00 PM"].map((preset, pIdx) => (
+                        <button
+                          key={pIdx}
+                          type="button"
+                          onClick={() => handleAddServiceSlot(preset)}
+                          className="bg-zinc-200/60 hover:bg-primary/10 hover:text-primary text-zinc-700 px-2 py-0.5 rounded-md transition-colors cursor-pointer"
+                        >
+                          + {preset}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="space-y-3">
+                  <label className="text-xs font-bold uppercase tracking-wider text-zinc-500 block">
+                    {language === 'ar' ? 'صورة الخدمة' : 'Service Image'}
+                  </label>
+                  
+                  {serviceImage ? (
+                    <div className="relative aspect-video max-w-xs rounded-xl overflow-hidden border border-zinc-200 group bg-zinc-100 mx-auto">
+                      <img src={serviceImage} alt="Preview" className="w-full h-full object-cover" />
+                      <button
+                        type="button"
+                        onClick={handleRemoveServiceImage}
+                        className="absolute top-2 right-2 p-1.5 bg-rose-500 text-white rounded-full opacity-100 sm:opacity-0 group-hover:opacity-100 transition-opacity shadow-md cursor-pointer hover:bg-rose-600"
+                      >
+                        <X className="w-4 h-4" />
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="flex flex-col items-center justify-center border-2 border-dashed border-zinc-200 hover:border-primary/50 rounded-2xl p-6 bg-zinc-50 cursor-pointer transition-colors relative group">
+                      <input 
+                        type="file" 
+                        accept="image/*" 
+                        onChange={handleServiceImageUpload}
+                        className="absolute inset-0 opacity-0 cursor-pointer w-full h-full"
+                      />
+                      <div className="text-center space-y-1">
+                        <Plus className="w-8 h-8 text-zinc-400 mx-auto group-hover:text-primary transition-colors" />
+                        <p className="text-sm font-semibold text-zinc-700">
+                          {language === 'ar' ? 'اضغط لرفع الصورة من جهازك' : 'Click to upload image from your device'}
+                        </p>
+                        <p className="text-xs text-zinc-400">
+                          {language === 'ar' ? 'يدعم صيغ JPG, PNG, WEBP' : 'Supports JPG, PNG, WEBP'}
+                        </p>
+                      </div>
+                    </div>
+                  )}
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  <div className="space-y-2">
+                    <label className="text-xs font-bold uppercase tracking-wider text-zinc-500 block">
+                      {language === 'ar' ? 'الوصف بالإنجليزية' : 'Description (English)'}
+                    </label>
+                    <textarea 
+                      rows={3}
+                      value={serviceDesc}
+                      onChange={e => setServiceDesc(e.target.value)}
+                      className="w-full bg-zinc-50 border border-zinc-200 rounded-xl px-4 py-2.5 text-sm focus:outline-none focus:border-primary/50 text-zinc-900"
+                      placeholder="Brief description of the service..."
+                    />
+                  </div>
+
+                  <div className="space-y-2">
+                    <label className="text-xs font-bold uppercase tracking-wider text-zinc-500 block">
+                      {language === 'ar' ? 'الوصف بالعربية' : 'Description (Arabic)'}
+                    </label>
+                    <textarea 
+                      rows={3}
+                      value={serviceDescAr}
+                      onChange={e => setServiceDescAr(e.target.value)}
+                      className="w-full bg-zinc-50 border border-zinc-200 rounded-xl px-4 py-2.5 text-sm focus:outline-none focus:border-primary/50 text-zinc-900"
+                      placeholder="وصف مختصر للخدمة..."
+                    />
+                  </div>
+                </div>
+
+                <div className="flex justify-end gap-3 pt-4 border-t border-zinc-100">
+                  <Button 
+                    type="button"
+                    variant="ghost"
+                    onClick={() => setIsServiceModalOpen(false)}
+                    className="border border-zinc-200 rounded-full px-6 h-10 text-zinc-700 hover:bg-zinc-100 cursor-pointer text-xs"
+                  >
+                    {language === 'ar' ? 'إلغاء' : 'Cancel'}
+                  </Button>
+                  <Button 
+                    type="submit"
+                    className="bg-primary hover:bg-primary-velvet text-white rounded-full px-8 h-10 cursor-pointer text-xs font-semibold shadow-lg shadow-primary/10"
+                  >
+                    {editingService ? (language === 'ar' ? 'حفظ التعديلات' : 'Save Changes') : (language === 'ar' ? 'إضافة' : 'Add Service')}
                   </Button>
                 </div>
               </form>

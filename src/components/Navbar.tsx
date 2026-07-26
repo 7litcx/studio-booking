@@ -23,6 +23,15 @@ export default function Navbar() {
     if (closeMobileMenu) {
       setIsMobileMenuOpen(false)
     }
+    if (id === 'home') {
+      if (pathname === '/') {
+        window.scrollTo({ top: 0, behavior: 'smooth' })
+        window.history.pushState(null, '', '/')
+      } else {
+        router.push('/')
+      }
+      return
+    }
     if (pathname === '/') {
       const element = document.getElementById(id)
       if (element) {
@@ -62,6 +71,15 @@ export default function Navbar() {
     setIsScrolled(latest > 50)
   })
 
+  const navItems = [
+    { name: t('nav.home'), id: 'home' },
+    { name: t('nav.services'), id: 'services' },
+    { name: t('nav.studios'), id: 'studios' },
+    { name: t('nav.equipment'), id: 'equipment' },
+    { name: t('nav.pricing'), id: 'pricing' },
+    { name: t('nav.faq'), id: 'faq' }
+  ]
+
   return (
     <motion.header
       className={`fixed top-0 left-0 right-0 z-50 transition-all duration-300 ${
@@ -74,15 +92,10 @@ export default function Navbar() {
       <div className="container mx-auto px-6 h-20 flex items-center justify-between md:justify-between justify-end">
         {/* Desktop Nav */}
         <nav className="hidden md:flex items-center gap-8">
-          {[
-            { name: t('nav.studios'), id: 'studios' },
-            { name: t('nav.equipment'), id: 'equipment' },
-            { name: t('nav.pricing'), id: 'pricing' },
-            { name: t('nav.faq'), id: 'faq' }
-          ].map((item) => (
+          {navItems.map((item) => (
             <Link
               key={item.id}
-              href={`/#${item.id}`}
+              href={item.id === 'home' ? '/' : `/#${item.id}`}
               onClick={(e) => handleNavClick(e, item.id)}
               className="text-sm font-medium text-foreground/80 hover:text-primary transition-colors"
             >
@@ -137,13 +150,37 @@ export default function Navbar() {
           </Link>
         </div>
 
-        {/* Mobile Menu Toggle */}
-        <button
-          className="md:hidden text-foreground p-2 rounded-full hover:bg-foreground/5"
-          onClick={() => setIsMobileMenuOpen(!isMobileMenuOpen)}
-        >
-          {isMobileMenuOpen ? <X className="w-6 h-6" /> : <Menu className="w-6 h-6" />}
-        </button>
+        {/* Mobile Header Bar Controls (Theme, Language, Hamburger Menu) */}
+        <div className="flex md:hidden items-center justify-between w-full">
+          {/* Quick Actions (Theme & Language) */}
+          <div className="flex items-center gap-2">
+            <button 
+              onClick={toggleTheme} 
+              className="p-2 rounded-full hover:bg-foreground/5 transition-colors text-foreground border border-border/60 bg-background/40 backdrop-blur-sm"
+              aria-label="Toggle theme"
+            >
+              {mounted && theme === 'dark' ? <Sun className="w-5 h-5 text-amber-400" /> : <Moon className="w-5 h-5" />}
+            </button>
+
+            <button 
+              onClick={() => setLanguage(language === 'en' ? 'ar' : 'en')}
+              className="p-2 px-3 rounded-full hover:bg-foreground/5 transition-colors text-foreground flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider border border-border/60 bg-background/40 backdrop-blur-sm"
+              aria-label="Toggle language"
+            >
+              <Globe className="w-4 h-4 text-primary" />
+              <span className="font-cinematic">{t('nav.langToggle')}</span>
+            </button>
+          </div>
+
+          {/* Mobile Menu Toggle */}
+          <button
+            className="text-foreground p-2 rounded-full hover:bg-foreground/5 border border-border/60 bg-background/40 backdrop-blur-sm"
+            onClick={() => setIsMobileMenuOpen(!isMobileMenuOpen)}
+            aria-label="Toggle menu"
+          >
+            {isMobileMenuOpen ? <X className="w-6 h-6" /> : <Menu className="w-6 h-6" />}
+          </button>
+        </div>
       </div>
 
       {/* Mobile Nav */}
@@ -154,15 +191,10 @@ export default function Navbar() {
           exit={{ opacity: 0, y: -20 }}
           className="md:hidden absolute top-20 left-0 right-0 bg-background/95 backdrop-blur-xl border-b border-border p-6 flex flex-col gap-6"
         >
-          {[
-            { name: t('nav.studios'), id: 'studios' },
-            { name: t('nav.equipment'), id: 'equipment' },
-            { name: t('nav.pricing'), id: 'pricing' },
-            { name: t('nav.faq'), id: 'faq' }
-          ].map((item) => (
+          {navItems.map((item) => (
             <Link
               key={item.id}
-              href={`/#${item.id}`}
+              href={item.id === 'home' ? '/' : `/#${item.id}`}
               className="text-lg font-medium text-foreground/80 hover:text-primary transition-colors"
               onClick={(e) => handleNavClick(e, item.id, true)}
             >
@@ -171,35 +203,6 @@ export default function Navbar() {
           ))}
           <div className="h-px w-full bg-border" />
           
-          {/* Theme Row */}
-          <div className="flex items-center justify-between">
-            <span className="text-lg font-medium text-foreground/80">{t('nav.theme')}</span>
-            <button 
-              onClick={toggleTheme} 
-              className="p-2 rounded-full hover:bg-foreground/5 transition-colors text-foreground"
-              aria-label="Toggle theme"
-            >
-              {mounted && theme === 'dark' ? <Sun className="w-5 h-5" /> : <Moon className="w-5 h-5" />}
-            </button>
-          </div>
-          
-          {/* Language Row */}
-          <div className="flex items-center justify-between">
-            <span className="text-lg font-medium text-foreground/80">اللغة / Language</span>
-            <button 
-              onClick={() => {
-                setLanguage(language === 'en' ? 'ar' : 'en')
-                setIsMobileMenuOpen(false)
-              }} 
-              className="px-4 py-2 rounded-full border border-border hover:bg-foreground/5 transition-colors text-foreground flex items-center gap-2 text-sm font-semibold font-cinematic"
-              aria-label="Toggle language"
-            >
-              <Globe className="w-4 h-4 text-primary" />
-              {t('nav.langToggle')}
-            </button>
-          </div>
-          
-          <div className="h-px w-full bg-border" />
           {user ? (
             <>
               <Link 

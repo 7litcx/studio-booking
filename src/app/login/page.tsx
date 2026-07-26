@@ -10,6 +10,9 @@ import { useLanguage } from '../../lib/LanguageContext'
 import { useAuth } from '../../lib/AuthContext'
 import { motion, AnimatePresence } from 'framer-motion'
 
+import { ValidationMiddleware } from '../../backend/middlewares/validation.middleware'
+import { RateLimitMiddleware } from '../../backend/middlewares/rateLimit.middleware'
+
 export default function Login() {
   const [activeTab, setActiveTab] = useState<'login' | 'signup'>('login')
   const [name, setName] = useState('')
@@ -54,9 +57,24 @@ export default function Login() {
       return
     }
 
+    // 1. Check Account Lockout
+    const lockoutCheck = RateLimitMiddleware.isAccountLocked(email)
+    if (lockoutCheck.locked) {
+      toast.error(lockoutCheck.error || 'Account is locked temporarily.')
+      return
+    }
+
+    // 2. Validate input with Zod
+    const validation = ValidationMiddleware.validateLogin({ email, password })
+    if (!validation.valid) {
+      toast.error(validation.error || 'Invalid login details')
+      return
+    }
+
     if (activeTab === 'login') {
       const success = await login(email, password)
       if (success) {
+        RateLimitMiddleware.recordSuccessfulLogin(email)
         if (email === 'admin@lumiere.com') {
           toast.success(t('login.successAdmin'))
           setTimeout(() => router.push('/admin'), 1000)
@@ -65,7 +83,16 @@ export default function Login() {
           setTimeout(() => router.push('/dashboard'), 1000)
         }
       } else {
-        toast.error(language === 'ar' ? 'فشل تسجيل الدخول. يرجى التحقق من البيانات.' : 'Login failed. Please verify credentials.')
+        const lockoutStatus = RateLimitMiddleware.recordFailedLoginAttempt(email)
+        if (lockoutStatus.locked) {
+          toast.error(lockoutStatus.error || 'Too many failed attempts. Account locked for 15 minutes.')
+        } else {
+          toast.error(
+            language === 'ar' 
+              ? `فشل تسجيل الدخول. المتبقي ${lockoutStatus.remainingAttempts} محاولات قبل حظر الحساب مؤقتاً.` 
+              : `Login failed. ${lockoutStatus.remainingAttempts} attempts remaining before temporary account lockout.`
+          )
+        }
       }
     } else {
       const success = await signup(name, email, password)

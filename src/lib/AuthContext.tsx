@@ -25,8 +25,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [loading, setLoading] = useState(true)
 
   useEffect(() => {
+    // 0. Check local session synchronously first for instantaneous load
+    checkLocalSession()
+    setLoading(false)
+
     if (isSupabaseConfigured && supabase) {
-      // 1. Get current session
+      // 1. Get current session from Supabase in background
       supabase.auth.getSession().then(({ data: { session } }) => {
         if (session && session.user) {
           const userEmail = session.user.email || ''
@@ -36,13 +40,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
             name: session.user.user_metadata?.full_name || session.user.user_metadata?.name || userEmail.split('@')[0],
             role: role
           })
-        } else {
-          checkLocalSession()
         }
-        setLoading(false)
-      }).catch(() => {
-        checkLocalSession()
-        setLoading(false)
+      }).catch((err) => {
+        console.error("Supabase auth session fetch error:", err)
       })
 
       // 2. Listen for auth changes
@@ -55,17 +55,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
             name: session.user.user_metadata?.full_name || session.user.user_metadata?.name || userEmail.split('@')[0],
             role: role
           })
-        } else {
-          setUser(null)
         }
       })
 
       return () => {
         subscription.unsubscribe()
       }
-    } else {
-      checkLocalSession()
-      setLoading(false)
     }
   }, [])
 

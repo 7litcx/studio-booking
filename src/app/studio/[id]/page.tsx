@@ -2,7 +2,7 @@
 
 import { useState, useEffect } from 'react'
 import { useParams, useRouter } from 'next/navigation'
-import { Star, Shield, ArrowLeft, Check, Users, ArrowRight, Heart } from 'lucide-react'
+import { MapPin, Star, Shield, ArrowLeft, Check, Users, ArrowRight, Heart } from 'lucide-react'
 import { Button } from '../../../components/ui/button'
 import { useLanguage } from '../../../lib/LanguageContext'
 import { getStudios, Studio } from '../../../lib/availability'
@@ -145,7 +145,7 @@ export default function StudioDetails() {
       }
       
       if (!currentStudio) {
-        const localStudios = getStudios()
+        const localStudios = await getStudios()
         currentStudio = localStudios.find(s => s.id === studioId) || localStudios[0]
       }
       
@@ -397,7 +397,7 @@ export default function StudioDetails() {
                 <div className="flex items-center gap-4 text-sm font-semibold">
                   <span className="flex items-center gap-1">
                     <Star className="w-4 h-4 text-primary fill-primary" />
-                    {averageRating} {t('details.rating')} <span className="text-muted-foreground font-normal">({tr.ratingsCount.replace('{count}', String(reviews.length))})</span>
+                    {averageRating} {t('details.rating')}
                   </span>
                   <span className="w-1 h-1 rounded-full bg-border" />
                   <span className="flex items-center gap-1 text-muted-foreground">
@@ -426,7 +426,7 @@ export default function StudioDetails() {
             {/* Location Section */}
             <div className="p-4 rounded-2xl glass border border-border/80 flex items-center gap-3">
               <span className="p-2.5 rounded-xl bg-primary/10 text-primary">
-                <Star className="w-5 h-5 fill-primary" />
+                <MapPin className="w-5 h-5 text-primary" />
               </span>
               <div>
                 <span className="text-xs text-muted-foreground font-semibold uppercase tracking-wider block">{t('details.location')}</span>

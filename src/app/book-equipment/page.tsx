@@ -18,9 +18,10 @@ import {
 import { Button } from '../../components/ui/button'
 import { toast } from 'sonner'
 import { useLanguage } from '../../lib/LanguageContext'
-import { getEquipment, createEquipmentBooking, EquipmentItem } from '../../lib/availability'
+import { getEquipment, getCachedEquipment, safeSetLocalStorage, createEquipmentBooking, EquipmentItem, getEquipmentBookings, EquipmentBooking } from '../../lib/availability'
 import { supabase, isSupabaseConfigured } from '../../lib/supabaseClient'
 import { useAuth } from '../../lib/AuthContext'
+import { sendWhatsAppInvoice } from '../../lib/whatsapp'
 
 const getTimeSlots = (lang: string) => {
   const slots = []
@@ -49,9 +50,9 @@ export default function BookEquipment() {
   const { t, language } = useLanguage()
   const { user } = useAuth()
 
-  // Equipment List state
-  const [equipmentList, setEquipmentList] = useState<EquipmentItem[]>([])
-  const [loading, setLoading] = useState(true)
+  // Equipment List state initialized instantly with cached data
+  const [equipmentList, setEquipmentList] = useState<EquipmentItem[]>(() => getCachedEquipment())
+  const [loading, setLoading] = useState(false)
   const [selectedCategory, setSelectedCategory] = useState('All')
 
   // Selected gear
@@ -78,6 +79,52 @@ export default function BookEquipment() {
   // Booking success modal
   const [showSuccessModal, setShowSuccessModal] = useState(false)
   const [confirmedBookingId, setConfirmedBookingId] = useState('')
+  const [existingBookings, setExistingBookings] = useState<EquipmentBooking[]>([])
+
+  // Load existing equipment bookings and subscribe to Realtime changes
+  useEffect(() => {
+    async function fetchEqBookings() {
+      try {
+        const bookings = await getEquipmentBookings()
+        setExistingBookings(bookings)
+      } catch (err) {
+        console.error("Error loading equipment bookings:", err)
+      }
+    }
+    fetchEqBookings()
+
+    if (isSupabaseConfigured && supabase) {
+      const channel = supabase
+        .channel('realtime:equipment_bookings')
+        .on('postgres_changes', { event: '*', schema: 'public', table: 'booking_equipment' }, () => {
+          fetchEqBookings()
+        })
+        .subscribe()
+
+      return () => {
+        supabase.removeChannel(channel)
+      }
+    }
+  }, [])
+
+  // Helper to check if equipment item is booked for the chosen date range
+  const isEquipmentItemBooked = (eqId: string) => {
+    if (!startDate) return false
+    const reqStart = startDate
+    const reqEnd = endDate || startDate
+
+    return existingBookings.some(b => {
+      if (b.status === 'Cancelled') return false
+      const hasItem = (b.equipment_ids || []).map(id => String(id)).includes(String(eqId))
+      if (!hasItem) return false
+
+      const bStart = (b.booking_date || '').split(' ')[0]
+      const bEnd = (b.end_date || b.booking_date || '').split(' ')[0]
+
+      // Date range overlap check
+      return reqStart <= bEnd && reqEnd >= bStart
+    })
+  }
 
   // Load equipment
   useEffect(() => {
@@ -85,6 +132,7 @@ export default function BookEquipment() {
       try {
         const data = await getEquipment()
         setEquipmentList(data)
+        safeSetLocalStorage('cached_equipment', data)
       } catch (err) {
         console.error("Failed to load equipment:", err)
       } finally {
@@ -127,6 +175,10 @@ export default function BookEquipment() {
     }
     if (item.status === 'Unavailable') {
       toast.error(language === 'ar' ? 'هذه المعدة غير متوفرة حالياً' : 'This equipment is currently unavailable')
+      return
+    }
+    if (isEquipmentItemBooked(item.id)) {
+      toast.error(language === 'ar' ? 'هذه المعدة محجوزة بالفعل في التاريخ المحدد' : 'This equipment is already booked for the selected dates')
       return
     }
     setCart(prev => {
@@ -263,6 +315,28 @@ export default function BookEquipment() {
         ? (result.startsWith('EQ-') || result.startsWith('EQB-') ? result : `EQ-${result.substring(0, 8).toUpperCase()}`)
         : `EQ-${Math.floor(1000 + Math.random() * 9000)}`
       setConfirmedBookingId(displayId)
+      
+      // Send PDF invoice via WhatsApp to the customer
+      try {
+        sendWhatsAppInvoice({
+          bookingId: displayId,
+          type: 'equipment',
+          name,
+          email,
+          phone,
+          date: startDate,
+          endDate,
+          time: `${startTime} - ${endTime}`,
+          total,
+          title: cart.map(item => language === 'ar' ? (item.nameAr || item.name) : item.name).join(', '),
+          duration: days,
+          discount: couponDiscount,
+          lang: language as 'ar' | 'en'
+        })
+      } catch (err) {
+        console.error("Failed to send WhatsApp invoice for equipment:", err)
+      }
+
       setShowSuccessModal(true)
     } else {
       toast.error(language === 'ar' ? 'حدث خطأ أثناء حجز المعدات' : 'Failed to book equipment')
@@ -357,7 +431,8 @@ export default function BookEquipment() {
                   const isSelected = cart.some(i => i.id === item.id)
                   const isMaintenance = item.status === 'Maintenance'
                   const isUnavailable = item.status === 'Unavailable'
-                  const isNotBookable = isMaintenance || isUnavailable
+                  const isBookedForDates = isEquipmentItemBooked(item.id)
+                  const isNotBookable = isMaintenance || isUnavailable || isBookedForDates
 
                   return (
                     <motion.div
@@ -389,11 +464,14 @@ export default function BookEquipment() {
                               {language === 'ar' ? item.nameAr || item.name : item.name}
                             </h3>
                             <span className={`px-2 py-0.5 rounded text-[10px] font-semibold uppercase tracking-wider ${
+                              isBookedForDates ? 'text-rose-400 bg-rose-400/10 border border-rose-500/20' :
                               item.status === 'Available' ? 'text-green-400 bg-green-400/10' :
                               item.status === 'Unavailable' ? 'text-rose-400 bg-rose-400/10' :
                               'text-yellow-400 bg-yellow-400/10'
                             }`}>
-                              {item.status === 'Available' 
+                              {isBookedForDates
+                                ? (language === 'ar' ? 'محجوز بهذا التاريخ 🔴' : 'Booked 🔴')
+                                : item.status === 'Available' 
                                 ? (language === 'ar' ? 'متوفر' : 'Avail.') 
                                 : item.status === 'Unavailable'
                                 ? (language === 'ar' ? 'غير متوفر' : 'Unavail.')

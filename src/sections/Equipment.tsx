@@ -3,7 +3,7 @@ import { motion, AnimatePresence } from 'framer-motion'
 import { Camera, Lightbulb, Mic } from 'lucide-react'
 import Link from 'next/link'
 import { useLanguage } from '../lib/LanguageContext'
-import { getEquipment, EquipmentItem } from '../lib/availability'
+import { getEquipment, getCachedEquipment, safeSetLocalStorage, EquipmentItem } from '../lib/availability'
 
 const mapCategory = (cat: string) => {
   if (!cat) return 'cameras';
@@ -17,16 +17,18 @@ const mapCategory = (cat: string) => {
 export default function Equipment() {
   const [selectedCategory, setSelectedCategory] = useState('all')
   const { t, language } = useLanguage()
-  const [equipmentList, setEquipmentList] = useState<EquipmentItem[]>([])
-  const [loading, setLoading] = useState(true)
+  const [equipmentList, setEquipmentList] = useState<EquipmentItem[]>(() => {
+    return getCachedEquipment().filter(item => item.status === 'Available')
+  })
+  const [loading, setLoading] = useState(false)
 
   useEffect(() => {
     async function loadData() {
       try {
         const data = await getEquipment()
-        // Only show available equipment
         const active = data.filter(item => item.status === 'Available')
         setEquipmentList(active)
+        safeSetLocalStorage('cached_equipment', data)
       } catch (err) {
         console.error("Failed to load equipment:", err)
       } finally {

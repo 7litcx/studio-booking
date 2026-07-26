@@ -154,7 +154,8 @@ export default function Dashboard() {
           console.error('Error loading studios:', err)
         }
       }
-      setStudios(getStudios())
+      const defaultSts = await getStudios()
+      setStudios(defaultSts)
     }
     loadStudios()
 
@@ -295,7 +296,7 @@ export default function Dashboard() {
                           </div>
                           <div>
                             <span className="block text-xs uppercase tracking-wider mb-1">{t('dash.time')}</span>
-                            <span className="text-foreground font-medium">{booking.time_slots.join(', ')}</span>
+                            <span className="text-foreground font-medium">{booking.time_slots ? booking.time_slots.join(', ') : `${booking.start_time || ''} - ${booking.end_time || ''}`}</span>
                           </div>
                         </div>
                       </div>
@@ -319,7 +320,7 @@ export default function Dashboard() {
                       <div key={booking.id} className="glass p-6 rounded-2xl flex justify-between items-center text-sm">
                         <div>
                           <h4 className="font-bold text-foreground mb-1">{getLocalizedStudioName(booking.studio_name)}</h4>
-                          <p className="text-muted-foreground">{booking.booking_date} {language === 'ar' ? 'في' : 'at'} {booking.time_slots.join(', ')}</p>
+                          <p className="text-muted-foreground">{booking.booking_date} {language === 'ar' ? 'في' : 'at'} {booking.time_slots ? booking.time_slots.join(', ') : `${booking.start_time || ''} - ${booking.end_time || ''}`}</p>
                         </div>
                         <span className="text-foreground font-bold">
                           {language === 'ar' ? `${booking.total_price} ر.س` : `${booking.total_price} SAR`}

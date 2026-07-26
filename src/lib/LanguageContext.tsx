@@ -12,6 +12,8 @@ interface LanguageContextProps {
 const translations = {
   en: {
     // Navigation
+    'nav.home': 'Home',
+    'nav.services': 'Services',
     'nav.studios': 'Studios',
     'nav.equipment': 'Equipment',
     'nav.pricing': 'Pricing',
@@ -20,6 +22,39 @@ const translations = {
     'nav.bookNow': 'Book Now',
     'nav.theme': 'Theme',
     'nav.langToggle': 'العربية',
+
+    // Services Section
+    'services.offeredBadge': 'Creative Production',
+    'services.offeredTitle': 'Our Offered Services',
+    'services.offeredDesc': 'Comprehensive creative photography and production services tailored for your brand.',
+    'services.podcastBadge': 'Media & Podcast',
+    'services.podcastTitle': 'Integrated Podcast Services',
+    'services.podcastDesc': 'State-of-the-art podcast studios fully equipped for audio and video recording.',
+    
+    // Service Items
+    'service.product.title': 'Product Photography',
+    'service.product.priceLabel': 'Prices start from',
+    'service.product.price': '2,645',
+    'service.product.desc': 'High-end studio product photography with professional styling and lighting.',
+
+    'service.fashion.title': 'Fashion Shoot',
+    'service.fashion.priceLabel': 'Prices start from',
+    'service.fashion.price': '690',
+    'service.fashion.desc': 'Editorial & fashion lookbook shoots with creative studio direction.',
+
+    'service.profile.title': 'Profile Headshot',
+    'service.profile.priceLabel': 'Price',
+    'service.profile.price': '149.99',
+    'service.profile.desc': 'Professional personal headshots and executive profile portraits.',
+
+    'service.podcast.title': 'Podcast Booking',
+    'service.podcast.subtitle': '1-Hour Podcast Shoot',
+    'service.podcast.priceLabel': 'Price',
+    'service.podcast.price': '920',
+    'service.podcast.desc': 'Complete podcast recording session for 1 hour with multi-camera and acoustic treatment.',
+
+    'service.bookNow': 'Book Now',
+    'service.currency': '﷼',
 
     // Hero
     'hero.badge': 'Premium Creative Spaces',
@@ -70,7 +105,7 @@ const translations = {
 
     // How It Works
     'how.badge': 'Seamless Reservation',
-    'how.title': 'How Lumière Works',
+    'how.title': 'How It Works',
     'how.desc': 'A frictionless booking experience designed specifically for high-efficiency creative professionals.',
     'how.step1Title': 'Explore & Choose',
     'how.step1Desc': 'Browse our curated catalog of premium photography, film, and audio studios equipped with distinct design themes and dimensions.',
@@ -401,6 +436,8 @@ const translations = {
   },
   ar: {
     // Navigation
+    'nav.home': 'الرئيسية',
+    'nav.services': 'الخدمات',
     'nav.studios': 'الاستوديوهات',
     'nav.equipment': 'المعدات',
     'nav.pricing': 'الأسعار',
@@ -409,6 +446,39 @@ const translations = {
     'nav.bookNow': 'احجز الآن',
     'nav.theme': 'المظهر',
     'nav.langToggle': 'English',
+
+    // Services Section
+    'services.offeredBadge': 'خدمات الإنتاج الفني',
+    'services.offeredTitle': 'خدماتنا المقدمة',
+    'services.offeredDesc': 'خدمات تصوير وإنتاج فني احترافية متكاملة مصممة خصيصاً لإبراز علامتك التجارية.',
+    'services.podcastBadge': 'الإنتاج الصوتي والمرئي',
+    'services.podcastTitle': 'خدمات البودكاست المتكامل',
+    'services.podcastDesc': 'استوديوهات بودكاست متطورة مجهزة بالكامل للتسجيل الصوتي والتصوير المرئي.',
+
+    // Service Items
+    'service.product.title': 'تصوير منتجات',
+    'service.product.priceLabel': 'تبدأ الأسعار من',
+    'service.product.price': '2,645',
+    'service.product.desc': 'تصوير فوتوغرافي احترافي للمنتجات بإخراج فني عالي الجودة وإضاءة سينمائية.',
+
+    'service.fashion.title': 'فاشن شوت',
+    'service.fashion.priceLabel': 'تبدأ الأسعار من',
+    'service.fashion.price': '690',
+    'service.fashion.desc': 'جلسات تصوير الأزياء للمصممين والعلامات التجارية الرائدة بصورة راقية.',
+
+    'service.profile.title': 'صورة شخصية لبروفايل',
+    'service.profile.priceLabel': 'السعر',
+    'service.profile.price': '149.99',
+    'service.profile.desc': 'تصوير احترافي للصور الشخصية والملفات المهنية وبطاقات العمل.',
+
+    'service.podcast.title': 'حجز بودكاست',
+    'service.podcast.subtitle': 'تصوير بودكاست لمدة ساعة',
+    'service.podcast.priceLabel': 'السعر',
+    'service.podcast.price': '920',
+    'service.podcast.desc': 'جلسة تسجيل وتصوير بودكاست متكاملة لمدة ساعة بأحدث الكاميرات والمعالجة الصوتية.',
+
+    'service.bookNow': 'احجز الآن',
+    'service.currency': '﷼',
 
     // Hero
     'hero.badge': 'حجز سلس وسريع',
@@ -458,7 +528,7 @@ const translations = {
 
     // How It Works
     'how.badge': 'حجز سلس وسهل',
-    'how.title': 'كيف تعمل لوميير؟',
+    'how.title': 'كيف تعمل ؟',
     'how.desc': 'تجربة حجز انسيابية وخالية من التعقيد مصممة خصيصًا للمحترفين المبدعين ذوي الإنتاجية العالية.',
     'how.step1Title': 'استكشف واختر',
     'how.step1Desc': 'تصفح كتالوجنا المنسق للاستوديوهات الفاخرة المجهزة بديكورات ومقاسات متباينة تلائم مختلف الرؤى الفنية.',

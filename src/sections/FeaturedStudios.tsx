@@ -7,13 +7,13 @@ import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { Button } from '../components/ui/button'
 import { useLanguage } from '../lib/LanguageContext'
-import { getStudios, Studio } from '../lib/availability'
+import { getStudios, getCachedStudios, safeSetLocalStorage, Studio } from '../lib/availability'
 import { supabase, isSupabaseConfigured } from '../lib/supabaseClient'
 
 export default function FeaturedStudios() {
   const { t, language } = useLanguage()
   const router = useRouter()
-  const [studios, setStudios] = useState<Studio[]>([])
+  const [studios, setStudios] = useState<Studio[]>(() => getCachedStudios())
   const [favorites, setFavorites] = useState<string[]>([])
 
   const getVisitorId = () => {
@@ -130,13 +130,16 @@ export default function FeaturedStudios() {
               locationAr: s.location_ar || ''
             }))
             setStudios(mapped)
+            safeSetLocalStorage('cached_studios', mapped)
             return
           }
         } catch (err) {
           console.error('Error loading studios from Supabase:', err)
         }
       }
-      setStudios(getStudios())
+      const defaultSts = await getStudios()
+      setStudios(defaultSts)
+      safeSetLocalStorage('cached_studios', defaultSts)
     }
     load()
   }, [])
