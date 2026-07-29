@@ -59,13 +59,44 @@ export default function Dashboard() {
     }
   }
 
-  const getLocalizedStudioName = (name: string) => {
-    if (language === 'ar') {
-      if (name === 'The Velvet Room') return 'غرفة المخمل (The Velvet Room)'
-      if (name === 'Lumière Stage A') return 'مسرح لوميير أ (Lumière Stage A)'
-      if (name === 'Echo Podcast Suite') return 'جناح بودكاست إيكو (Echo Podcast Suite)'
+  const getLocalizedStudioName = (target: Booking | Studio | string) => {
+    if (typeof target === 'string') {
+      if (language === 'ar') {
+        if (target === 'The Velvet Room') return 'غرفة المخمل (The Velvet Room)'
+        if (target === 'Lumière Stage A') return 'مسرح لوميير أ (Lumière Stage A)'
+        if (target === 'Echo Podcast Suite') return 'جناح بودكاست إيكو (Echo Podcast Suite)'
+      }
+      return target
     }
-    return name
+    const studioId = 'studio_id' in target ? target.studio_id : target.id
+    const found = studios.find(s => String(s.id) === String(studioId))
+    const nameAr = 'studio_name_ar' in target ? target.studio_name_ar : ('nameAr' in target ? target.nameAr : undefined)
+    const nameEn = 'studio_name' in target ? target.studio_name : ('name' in target ? target.name : undefined)
+
+    if (language === 'ar') {
+      if (nameAr) return nameAr
+      if (found?.nameAr) return found.nameAr
+      if (found?.name === 'The Velvet Room' || nameEn === 'The Velvet Room') return 'غرفة المخمل (The Velvet Room)'
+      if (found?.name === 'Lumière Stage A' || nameEn === 'Lumière Stage A') return 'مسرح لوميير أ (Lumière Stage A)'
+      if (found?.name === 'Echo Podcast Suite' || nameEn === 'Echo Podcast Suite') return 'جناح بودكاست إيكو (Echo Podcast Suite)'
+      return nameAr || found?.nameAr || nameEn || found?.name || 'استوديو لوميير'
+    }
+    return nameEn || found?.name || nameAr || found?.nameAr || 'Lumiere Studio'
+  }
+
+  const formatBookingTime = (booking: Booking) => {
+    if (booking.time_slots && Array.isArray(booking.time_slots) && booking.time_slots.length > 0) {
+      return booking.time_slots.join(', ')
+    }
+    const st = booking.start_time ? String(booking.start_time).trim() : ''
+    const et = booking.end_time ? String(booking.end_time).trim() : ''
+    if (st && et) {
+      return `${st} - ${et}`
+    }
+    if (st) {
+      return st
+    }
+    return language === 'ar' ? '13:00 - 15:00 (ساعتان)' : '13:00 - 15:00 (2 Hours)'
   }
 
   const getLocalizedCategory = (cat: string) => {
@@ -221,8 +252,8 @@ export default function Dashboard() {
     id: booking.id || `notif-${Math.random()}`,
     title: language === 'ar' ? 'تم تأكيد الحجز' : 'Booking Confirmed',
     message: language === 'ar' 
-      ? `تم تأكيد حجزك لـ "${getLocalizedStudioName(booking.studio_name)}" بتاريخ ${booking.booking_date}.`
-      : `Your booking for "${booking.studio_name}" on ${booking.booking_date} is confirmed.`,
+      ? `تم تأكيد حجزك لـ "${getLocalizedStudioName(booking)}" بتاريخ ${booking.booking_date}.`
+      : `Your booking for "${getLocalizedStudioName(booking)}" on ${booking.booking_date} is confirmed.`,
     time: language === 'ar' ? 'الآن' : 'Just now'
   }))
 
@@ -288,7 +319,7 @@ export default function Dashboard() {
                             {t('dash.sessionScheduled')}
                           </span>
                         </div>
-                        <h3 className="text-2xl font-cinematic font-bold">{getLocalizedStudioName(booking.studio_name)}</h3>
+                        <h3 className="text-2xl font-cinematic font-bold">{getLocalizedStudioName(booking)}</h3>
                         <div className="flex gap-6 text-sm text-muted-foreground">
                           <div>
                             <span className="block text-xs uppercase tracking-wider mb-1">{t('dash.date')}</span>
@@ -296,7 +327,7 @@ export default function Dashboard() {
                           </div>
                           <div>
                             <span className="block text-xs uppercase tracking-wider mb-1">{t('dash.time')}</span>
-                            <span className="text-foreground font-medium">{booking.time_slots ? booking.time_slots.join(', ') : `${booking.start_time || ''} - ${booking.end_time || ''}`}</span>
+                            <span className="text-foreground font-medium">{formatBookingTime(booking)}</span>
                           </div>
                         </div>
                       </div>
@@ -319,8 +350,8 @@ export default function Dashboard() {
                     {pastBookings.map((booking) => (
                       <div key={booking.id} className="glass p-6 rounded-2xl flex justify-between items-center text-sm">
                         <div>
-                          <h4 className="font-bold text-foreground mb-1">{getLocalizedStudioName(booking.studio_name)}</h4>
-                          <p className="text-muted-foreground">{booking.booking_date} {language === 'ar' ? 'في' : 'at'} {booking.time_slots ? booking.time_slots.join(', ') : `${booking.start_time || ''} - ${booking.end_time || ''}`}</p>
+                          <h4 className="font-bold text-foreground mb-1">{getLocalizedStudioName(booking)}</h4>
+                          <p className="text-muted-foreground">{booking.booking_date} {language === 'ar' ? 'في' : 'at'} {formatBookingTime(booking)}</p>
                         </div>
                         <span className="text-foreground font-bold">
                           {language === 'ar' ? `${booking.total_price} ر.س` : `${booking.total_price} SAR`}
@@ -434,7 +465,7 @@ export default function Dashboard() {
                       {bookingsList.map((booking) => (
                         <tr key={booking.id} className="hover:bg-white/5 transition-colors">
                           <td className="py-4 font-mono">INV-{booking.id?.substring(0, 8).toUpperCase() || 'TEMP'}</td>
-                          <td className="py-4 font-semibold">{getLocalizedStudioName(booking.studio_name)}</td>
+                          <td className="py-4 font-semibold">{getLocalizedStudioName(booking)}</td>
                           <td className="py-4">{booking.booking_date}</td>
                           <td className="py-4 text-foreground font-semibold">
                             {language === 'ar' ? `${booking.total_price} ر.س` : `${booking.total_price} SAR`}

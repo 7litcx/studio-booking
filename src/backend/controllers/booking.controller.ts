@@ -2,6 +2,7 @@ import { BookingService } from '../services/booking.service'
 import { StudioBooking, ServiceBooking, EquipmentBooking } from '../models/Booking'
 import { ValidationMiddleware } from '../middlewares/validation.middleware'
 import { RateLimitMiddleware } from '../middlewares/rateLimit.middleware'
+import { sendBookingConfirmation } from '../services/whatsappService'
 
 export class BookingController {
   private service: BookingService
@@ -45,7 +46,29 @@ export class BookingController {
       // 4. Create Booking
       const result = await this.service.createStudioBooking(booking)
       if (result) {
-        return { success: true, id: typeof result === 'string' ? result : undefined, message: 'Booking created successfully' }
+        const bookingId = typeof result === 'string' ? result : undefined
+        
+        // 5. Trigger WhatsApp Cloud API Confirmation (Non-blocking)
+        const parts = (booking.customer_name || '').split('|')
+        const cleanName = parts[0]?.trim() || 'Valued Customer'
+        const phone = parts[1]?.trim() || (booking as any).customer_phone || ''
+        const baseUrl = process.env.NEXT_PUBLIC_APP_URL || 'http://localhost:3000'
+        const paymentPilsUrl = `${baseUrl}/api/invoice?id=${bookingId || 'BK-' + Date.now()}&type=studio`
+        const studioTitle = booking.studio_name || 'Studio Space'
+
+        if (phone) {
+          sendBookingConfirmation(
+            phone,
+            cleanName,
+            studioTitle,
+            booking.booking_date,
+            paymentPilsUrl
+          ).catch((err) => {
+            console.error('[WhatsApp Cloud API] Asynchronous dispatch failed:', err)
+          })
+        }
+
+        return { success: true, id: bookingId, message: 'Booking created successfully' }
       }
       return { success: false, message: 'Failed to create booking' }
     } catch (e: any) {
@@ -76,7 +99,28 @@ export class BookingController {
 
       const result = await this.service.createServiceBooking(booking)
       if (result) {
-        return { success: true, id: typeof result === 'string' ? result : undefined, message: 'Service booking created successfully' }
+        const bookingId = typeof result === 'string' ? result : undefined
+        
+        // WhatsApp Notification
+        const parts = (booking.customer_name || '').split('|')
+        const cleanName = parts[0]?.trim() || 'Valued Customer'
+        const phone = parts[1]?.trim() || (booking as any).customer_phone || ''
+        const baseUrl = process.env.NEXT_PUBLIC_APP_URL || 'http://localhost:3000'
+        const paymentPilsUrl = `${baseUrl}/api/invoice?id=${bookingId || 'SBK-' + Date.now()}&type=service`
+
+        if (phone) {
+          sendBookingConfirmation(
+            phone,
+            cleanName,
+            booking.service_title || 'Service Booking',
+            booking.booking_date,
+            paymentPilsUrl
+          ).catch((err) => {
+            console.error('[WhatsApp Cloud API] Service booking notification failed:', err)
+          })
+        }
+
+        return { success: true, id: bookingId, message: 'Service booking created successfully' }
       }
       return { success: false, message: 'Failed to create service booking' }
     } catch (e: any) {
@@ -107,7 +151,28 @@ export class BookingController {
 
       const result = await this.service.createEquipmentBooking(booking)
       if (result) {
-        return { success: true, id: typeof result === 'string' ? result : undefined, message: 'Equipment booking created successfully' }
+        const bookingId = typeof result === 'string' ? result : undefined
+
+        // WhatsApp Notification
+        const parts = (booking.customer_name || '').split('|')
+        const cleanName = parts[0]?.trim() || 'Valued Customer'
+        const phone = parts[1]?.trim() || (booking as any).customer_phone || ''
+        const baseUrl = process.env.NEXT_PUBLIC_APP_URL || 'http://localhost:3000'
+        const paymentPilsUrl = `${baseUrl}/api/invoice?id=${bookingId || 'EQB-' + Date.now()}&type=equipment`
+
+        if (phone) {
+          sendBookingConfirmation(
+            phone,
+            cleanName,
+            booking.equipment_names?.join(', ') || 'Equipment Rental',
+            booking.booking_date,
+            paymentPilsUrl
+          ).catch((err) => {
+            console.error('[WhatsApp Cloud API] Equipment booking notification failed:', err)
+          })
+        }
+
+        return { success: true, id: bookingId, message: 'Equipment booking created successfully' }
       }
       return { success: false, message: 'Failed to create equipment booking' }
     } catch (e: any) {

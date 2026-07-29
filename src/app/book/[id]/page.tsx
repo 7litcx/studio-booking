@@ -260,12 +260,18 @@ export default function Booking() {
     }
 
     const total = calculateTotal()
+    const slots = generateTimeSlots(time, duration)
+    const startTimeVal = time || (slots[0] || '08:00')
+    const endTimeVal = slots.length > 0 ? slots[slots.length - 1] : '09:00'
+
     createBooking({
       studio_id: id || '1',
       studio_name: currentStudio?.name || 'Studio Room',
       studio_name_ar: currentStudio?.nameAr || 'غرفة استوديو',
       booking_date: date,
-      time_slots: generateTimeSlots(time, duration),
+      start_time: startTimeVal,
+      end_time: endTimeVal,
+      time_slots: slots,
       customer_name: phone ? `${name} | ${phone}` : name,
       customer_email: email,
       total_price: total,
