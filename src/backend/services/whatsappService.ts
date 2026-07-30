@@ -49,7 +49,7 @@ export async function sendBookingConfirmation(
   paymentPils: string
 ): Promise<{ success: boolean; messageId?: string; error?: string }> {
   const accessToken = process.env.WHATSAPP_ACCESS_TOKEN || ''
-  const phoneNumberId = process.env.WHATSAPP_PHONE_NUMBER_ID || '1300195519832702'
+  const phoneNumberId = process.env.WHATSAPP_PHONE_NUMBER_ID || '1239948102538277'
   const apiVersion = process.env.WHATSAPP_API_VERSION || 'v20.0'
   const templateName = process.env.WHATSAPP_TEMPLATE_NAME || 'booking_confirmation'
 
@@ -92,34 +92,51 @@ export async function sendBookingConfirmation(
   try {
     console.log(`[WhatsApp Cloud API] Dispatching booking notification to ${formattedPhone}...`)
     
-    // 1. First, attempt custom template (e.g. booking_confirmation)
-    const customTemplatePayload = {
-      messaging_product: 'whatsapp',
-      recipient_type: 'individual',
-      to: formattedPhone,
-      type: 'template',
-      template: {
-        name: templateName,
-        language: { code: 'en_US' },
-        components: [
-          {
-            type: 'body',
-            parameters: [
-              { type: 'text', text: customerName || 'Valued Customer' },
-              { type: 'text', text: studioName || 'Studio' },
-              { type: 'text', text: bookingDate || new Date().toISOString().split('T')[0] },
-              { type: 'text', text: paymentPils || 'N/A' }
-            ]
-          }
-        ]
+    // 1. Attempt custom template (e.g. booking_confirmation) across supported language codes
+    const targetLangs = Array.from(new Set([
+      process.env.WHATSAPP_TEMPLATE_LANG || 'en_US',
+      'en',
+      'ar',
+      'ar_SA'
+    ]))
+
+    let result: any = null
+    let templateSuccess = false
+
+    for (const langCode of targetLangs) {
+      const customTemplatePayload = {
+        messaging_product: 'whatsapp',
+        recipient_type: 'individual',
+        to: formattedPhone,
+        type: 'template',
+        template: {
+          name: templateName,
+          language: { code: langCode },
+          components: [
+            {
+              type: 'body',
+              parameters: [
+                { type: 'text', text: customerName || 'Valued Customer' },
+                { type: 'text', text: studioName || 'Studio' },
+                { type: 'text', text: bookingDate || new Date().toISOString().split('T')[0] },
+                { type: 'text', text: paymentPils || 'N/A' }
+              ]
+            }
+          ]
+        }
+      }
+
+      result = await sendRequest(customTemplatePayload)
+      if (result.ok) {
+        templateSuccess = true
+        console.log(`[WhatsApp Cloud API] Successfully sent template '${templateName}' with language code '${langCode}'`)
+        break
       }
     }
 
-    let result = await sendRequest(customTemplatePayload)
-
     // 2. If custom template is not registered or fails, send Sandbox template 'hello_world' to open session window
-    if (!result.ok && (result.data?.error?.code === 100 || result.data?.error?.code === 132001 || result.status === 400)) {
-      console.warn(`[WhatsApp Cloud API] Template '${templateName}' not found in Meta account. Opening session via 'hello_world'...`)
+    if (!templateSuccess) {
+      console.warn(`[WhatsApp Cloud API] Template '${templateName}' not accepted by Meta. Opening session via 'hello_world'...`)
       result = await sendRequest({
         messaging_product: 'whatsapp',
         recipient_type: 'individual',
