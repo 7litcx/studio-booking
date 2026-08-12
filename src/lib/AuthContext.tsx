@@ -118,13 +118,27 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
   }
 
+  const getRedirectUrl = () => {
+    if (typeof window !== 'undefined' && window.location.origin) {
+      return window.location.origin
+    }
+    const siteUrl = process.env.NEXT_PUBLIC_SITE_URL || process.env.NEXT_PUBLIC_VERCEL_URL
+    if (siteUrl) {
+      return siteUrl.startsWith('http') ? siteUrl : `https://${siteUrl}`
+    }
+    return 'http://localhost:3000'
+  }
+
   const loginWithSocial = async (provider: 'google' | 'apple'): Promise<void> => {
     if (!isSupabaseConfigured || !supabase) {
       throw new Error('Authentication is not configured')
     }
+    const redirectUrl = getRedirectUrl()
     const { error } = await supabase.auth.signInWithOAuth({
       provider,
-      options: { redirectTo: window.location.origin },
+      options: { 
+        redirectTo: redirectUrl,
+      },
     })
     if (error) throw error
   }
