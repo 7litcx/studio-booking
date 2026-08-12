@@ -7,6 +7,7 @@ import { Button } from '../../../components/ui/button'
 import { useLanguage } from '../../../lib/LanguageContext'
 import { getStudios, Studio } from '../../../lib/availability'
 import { supabase, isSupabaseConfigured } from '../../../lib/supabaseClient'
+import { useAuth } from '../../../lib/AuthContext'
 import { toast } from 'sonner'
 import { SarSymbol } from '../../../components/SarSymbol'
 
@@ -37,6 +38,7 @@ export default function StudioDetails() {
   const id = params?.id as string
   const router = useRouter()
   const { t, language } = useLanguage()
+  const { user } = useAuth()
   
   const studioId = id || "1"
   
@@ -291,17 +293,18 @@ export default function StudioDetails() {
           studio_id: studioId,
           author_name: newAuthor,
           rating: newRating,
-          comment: newComment
+          comment: newComment,
+          ...(user && (user as any).id ? { user_id: (user as any).id } : {})
         })
         if (error) {
           console.warn("Failed to insert review in Supabase:", error.message)
           toast.warning(
             language === 'ar'
-              ? 'تم الحفظ محلياً. يرجى إعداد جدول المراجعات (reviews) في قاعدة البيانات.'
-              : 'Saved locally. Please ensure the reviews table is set up in your database.'
+              ? 'تم الحفظ محلياً'
+              : 'Saved locally'
           )
         } else {
-          // Try to update the average studio rating in Supabase as well
+          // Update average studio rating in Supabase if studio exists
           const updatedAvg = (
             [reviewObj, ...reviews].reduce((acc, curr) => acc + curr.rating, 0) / 
             ([reviewObj, ...reviews].length)
