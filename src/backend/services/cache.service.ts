@@ -1,5 +1,3 @@
-import { CONFIG } from '../config'
-
 interface CacheItem<T> {
   value: T
   expiry: number
@@ -20,7 +18,8 @@ export class CacheService {
       const redisUrl = process.env.REDIS_URL || process.env.KV_URL
       if (redisUrl) {
         try {
-          // Dynamic require prevents Webpack client-side bundle errors for net/tls
+          // This module is currently imported by client-side code. Keep the
+          // Node-only dependency lazy until repositories are server-only.
           const Redis = eval('require')('ioredis')
           this.redis = new Redis(redisUrl, {
             maxRetriesPerRequest: 1,
@@ -31,12 +30,13 @@ export class CacheService {
           this.redis.connect().then(() => {
             this.isRedisConnected = true
             console.log('[CacheService] Connected to Redis successfully')
-          }).catch((err: any) => {
-            console.warn('[CacheService] Redis connection failed, using in-memory cache fallback:', err.message)
+          }).catch((error: Error) => {
+            console.warn('[CacheService] Redis connection failed, using in-memory cache fallback:', error.message)
             this.isRedisConnected = false
           })
-        } catch (e: any) {
-          console.warn('[CacheService] Could not initialize Redis client, using in-memory cache fallback:', e.message)
+        } catch (error) {
+          const message = error instanceof Error ? error.message : String(error)
+          console.warn('[CacheService] Could not initialize Redis client, using in-memory cache fallback:', message)
         }
       }
     }

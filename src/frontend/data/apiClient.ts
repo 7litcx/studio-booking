@@ -5,6 +5,5 @@ export const frontendApiClient = {
   services: globalApiRouter.serviceController,
   equipment: globalApiRouter.equipmentController,
   bookings: globalApiRouter.bookingController,
-  reviews: globalApiRouter.reviewController,
-  whatsapp: globalApiRouter.whatsAppController
+  reviews: globalApiRouter.reviewController
 }

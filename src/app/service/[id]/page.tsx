@@ -24,12 +24,12 @@ import {
   getServices, 
   ServiceItem, 
   createServiceBooking, 
+  createAuthenticatedBookingDetails,
   getServiceBookings, 
   ServiceBooking 
 } from '../../../lib/availability'
 import { supabase, isSupabaseConfigured } from '../../../lib/supabaseClient'
 import { useAuth } from '../../../lib/AuthContext'
-import { sendWhatsAppInvoice } from '../../../lib/whatsapp'
 import { toast } from 'sonner'
 
 interface Review {
@@ -211,6 +211,11 @@ export default function ServiceDetailsPage() {
   const handleBookingSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
     if (!serviceInfo) return
+    if (!user) {
+      toast.error(isAr ? 'يرجى تسجيل الدخول قبل إتمام الحجز' : 'Please sign in before booking')
+      router.push('/login')
+      return
+    }
 
     if (!customerName || !customerPhone || !customerEmail) {
       toast.error(isAr ? 'يرجى إدخال اسمك ورقم الجوال والبريد الإلكتروني' : 'Please provide your name, phone, and email')
@@ -245,16 +250,17 @@ export default function ServiceDetailsPage() {
         status: 'Confirmed'
       }
 
-      const resId = await createServiceBooking(bookingPayload)
-      if (resId) {
-        const finalId = typeof resId === 'string' ? resId : `SRV-${Math.floor(1000 + Math.random() * 9000)}`
-        setConfirmedBookingId(finalId)
-        setShowBookingModal(false)
-        setShowSuccessModal(true)
-        toast.success(isAr ? 'تم إرسال حجز الخدمة بنجاح!' : 'Service booked successfully!')
-      } else {
-        toast.error(isAr ? 'فشل إكمال الحجز، يرجى المحاولة مرة أخرى' : 'Booking failed, please try again')
+      const result = await createAuthenticatedBookingDetails('service', bookingPayload)
+      if (!result.success) {
+        toast.error('error' in result ? result.error : 'Booking failed')
+        return
       }
+
+      const finalId = typeof result.id === 'string' ? result.id : `SRV-${Math.floor(1000 + Math.random() * 9000)}`
+      setConfirmedBookingId(finalId)
+      setShowBookingModal(false)
+      setShowSuccessModal(true)
+      toast.success(isAr ? 'تم إرسال حجز الخدمة بنجاح!' : 'Service booked successfully!')
     } catch (err) {
       console.error("Booking error:", err)
       toast.error(isAr ? 'حدث خطأ غير متوقع' : 'An error occurred during booking')
@@ -379,7 +385,7 @@ export default function ServiceDetailsPage() {
           <div className="space-y-8">
             
             {/* Title & Favorite Header */}
-            <div className="flex flex-col md:flex-row justify-between items-start gap-4 pb-2 border-b border-border/40">
+            <div className="flex flex-col md:flex-row justify-between items-start gap-4 pb-2">
               <div>
                 <span className="text-primary font-medium tracking-widest text-xs uppercase mb-2 block">
                   {category}
@@ -457,7 +463,7 @@ export default function ServiceDetailsPage() {
         </div>
 
         {/* REVIEWS SECTION matching Studio Details */}
-        <div className="mt-24 pt-16 border-t border-border/60">
+        <div className="mt-20 pt-8">
           <h2 className="text-3xl font-cinematic font-bold mb-12 flex items-center gap-3">
             <Star className="w-8 h-8 text-primary fill-primary" />
             {isAr ? 'تقييمات وآراء العملاء' : 'User Reviews & Ratings'}
@@ -737,7 +743,7 @@ export default function ServiceDetailsPage() {
         )}
       </AnimatePresence>
 
-      {/* SUCCESS CONFIRMATION MODAL WITH WHATSAPP INVOICE */}
+      {/* SUCCESS CONFIRMATION MODAL */}
       <AnimatePresence>
         {showSuccessModal && (
           <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md">
@@ -775,36 +781,13 @@ export default function ServiceDetailsPage() {
                 </div>
               </div>
 
-              <div className="flex flex-col gap-3">
+              <div className="flex gap-2 pt-2">
                 <Button
-                  onClick={() => {
-                    sendWhatsAppInvoice({
-                      bookingId: confirmedBookingId || 'SRV-101',
-                      type: 'service',
-                      name: customerName,
-                      email: customerEmail,
-                      phone: customerPhone,
-                      date: bookingDate,
-                      time: selectedSlot,
-                      total: serviceInfo.price,
-                      title: title,
-                      duration: serviceInfo.durationHours || 2,
-                      lang: isAr ? 'ar' : 'en'
-                    })
-                  }}
-                  className="w-full bg-emerald-600 hover:bg-emerald-700 text-white rounded-full h-12 font-bold text-xs flex items-center justify-center gap-2 cursor-pointer shadow-lg shadow-emerald-600/20"
+                  onClick={() => router.push('/dashboard')}
+                  className="flex-1 bg-primary hover:bg-primary/90 text-white rounded-full h-11 text-xs font-semibold cursor-pointer"
                 >
-                  <Send className="w-4 h-4" />
-                  <span>{isAr ? 'إرسال الفاتورة عبر واتساب (WhatsApp)' : 'Send Invoice via WhatsApp'}</span>
+                  {isAr ? 'لوحة التحكم' : 'Dashboard'}
                 </Button>
-
-                <div className="flex gap-2">
-                  <Button
-                    onClick={() => router.push('/dashboard')}
-                    className="flex-1 bg-foreground/10 hover:bg-foreground/20 text-foreground rounded-full h-11 text-xs font-semibold cursor-pointer"
-                  >
-                    {isAr ? 'لوحة التحكم' : 'Dashboard'}
-                  </Button>
 
                   <Button
                     onClick={() => {
@@ -816,12 +799,10 @@ export default function ServiceDetailsPage() {
                     {isAr ? 'الصفحة الرئيسية' : 'Home'}
                   </Button>
                 </div>
-              </div>
-
-            </motion.div>
-          </div>
-        )}
-      </AnimatePresence>
+              </motion.div>
+            </div>
+          )}
+        </AnimatePresence>
 
     </div>
   )

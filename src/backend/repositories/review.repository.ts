@@ -1,11 +1,11 @@
 import { StudioReview, ServiceReview } from '../models/Review'
-import { supabaseServerClient, isSupabaseConfigured } from '../config'
+import { supabase, isSupabaseConfigured } from '@/lib/supabaseClient'
 
 export class ReviewRepository {
   async getStudioReviews(studioId: string): Promise<StudioReview[]> {
-    if (isSupabaseConfigured) {
+    if (isSupabaseConfigured && supabase) {
       try {
-        const { data, error } = await supabaseServerClient
+        const { data, error } = await supabase
           .from('reviews')
           .select('*')
           .eq('studio_id', studioId)
@@ -38,9 +38,9 @@ export class ReviewRepository {
       created_at: new Date().toISOString()
     }
 
-    if (isSupabaseConfigured) {
+    if (isSupabaseConfigured && supabase) {
       try {
-        const { error } = await supabaseServerClient.from('reviews').insert({
+        const { error } = await supabase.from('reviews').insert({
           studio_id: review.studio_id,
           author_name: review.author_name,
           rating: review.rating,
@@ -56,9 +56,9 @@ export class ReviewRepository {
   }
 
   async getServiceReviews(serviceId: string): Promise<ServiceReview[]> {
-    if (isSupabaseConfigured) {
+    if (isSupabaseConfigured && supabase) {
       try {
-        const { data, error } = await supabaseServerClient
+        const { data, error } = await supabase
           .from('service_reviews')
           .select('*')
           .eq('service_id', serviceId)
@@ -91,9 +91,9 @@ export class ReviewRepository {
       created_at: new Date().toISOString()
     }
 
-    if (isSupabaseConfigured) {
+    if (isSupabaseConfigured && supabase) {
       try {
-        const { error } = await supabaseServerClient.from('service_reviews').insert({
+        const { error } = await supabase.from('service_reviews').insert({
           service_id: review.service_id,
           author_name: review.author_name,
           rating: review.rating,

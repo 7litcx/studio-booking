@@ -101,7 +101,7 @@ const translations = {
     'featured.booked': 'Booked',
     'featured.capacity': 'Up to {capacity}',
     'featured.hour': 'hr',
-    'featured.bookNowPrice': 'Book Now - {price} SAR/hr',
+    'featured.bookNowPrice': 'Book Now - {price} ﷼/hr',
 
     // How It Works
     'how.badge': 'Seamless Reservation',
@@ -282,7 +282,7 @@ const translations = {
     'book.continueToEquipment': 'Continue to Equipment Setup',
     'book.step2Title': 'Add Equipment & Gear',
     'book.step2Desc': 'Select any additional premium equipment for your session. Setup & tear-down are fully handled.',
-    'book.perSession': '+{price} SAR / session',
+    'book.perSession': '+{price} ﷼ / session',
     'book.back': 'Back',
     'book.confirmDetails': 'Confirm Booking Details',
     'book.step3Title': 'Checkout & Secure Reservation',
@@ -524,7 +524,7 @@ const translations = {
     'featured.booked': 'محجوز',
     'featured.capacity': 'حتى {capacity} شخص',
     'featured.hour': 'ساعة',
-    'featured.bookNowPrice': 'احجز الآن - {price} ر.س/ساعة',
+    'featured.bookNowPrice': 'احجز الآن - {price} ﷼/ساعة',
 
     // How It Works
     'how.badge': 'حجز سلس وسهل',
@@ -705,7 +705,7 @@ const translations = {
     'book.continueToEquipment': 'المتابعة لتحديد المعدات',
     'book.step2Title': 'إضافة المعدات والأدوات الإضافية',
     'book.step2Desc': 'اختر أي معدات إضافية مميزة لجلستك. التجهيز والترتيب بعد الجلسة يتم إدارتها بالكامل من قبل فريقنا.',
-    'book.perSession': '+ {price} ر.س / الجلسة',
+    'book.perSession': '+ {price} ﷼ / الجلسة',
     'book.back': 'رجوع',
     'book.confirmDetails': 'تأكيد تفاصيل الحجز',
     'book.step3Title': 'تأكيد الدفع وحجز المساحة',

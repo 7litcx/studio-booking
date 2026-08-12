@@ -8,6 +8,7 @@ import { useLanguage } from '../../../lib/LanguageContext'
 import { getStudios, Studio } from '../../../lib/availability'
 import { supabase, isSupabaseConfigured } from '../../../lib/supabaseClient'
 import { toast } from 'sonner'
+import { SarSymbol } from '../../../components/SarSymbol'
 
 interface Review {
   id: string
@@ -388,7 +389,7 @@ export default function StudioDetails() {
 
           {/* Details Section */}
           <div className="space-y-8">
-            <div className="flex flex-col md:flex-row justify-between items-start gap-4 pb-2 border-b border-border/40">
+            <div className="flex flex-col md:flex-row justify-between items-start gap-4 pb-2">
               <div>
                 <span className="text-primary font-medium tracking-widest text-xs uppercase mb-2 block">
                   {studioCategory}
@@ -398,11 +399,6 @@ export default function StudioDetails() {
                   <span className="flex items-center gap-1">
                     <Star className="w-4 h-4 text-primary fill-primary" />
                     {averageRating} {t('details.rating')}
-                  </span>
-                  <span className="w-1 h-1 rounded-full bg-border" />
-                  <span className="flex items-center gap-1 text-muted-foreground">
-                    <Users className="w-4 h-4" />
-                    {t('featured.capacity').replace('{capacity}', String(studioInfo.capacity || 10))}
                   </span>
                 </div>
               </div>
@@ -464,16 +460,10 @@ export default function StudioDetails() {
             <div className="p-6 rounded-3xl glass border border-border flex flex-col md:flex-row items-center justify-between gap-6">
               <div>
                 <span className="text-muted-foreground text-sm font-medium">{t('details.hourlyRate')}</span>
-                <div className="text-3xl font-cinematic font-bold text-foreground">
-                  {language === 'ar' ? (
-                    <>
-                      {studioInfo.price} ر.س <span className="text-lg font-normal text-muted-foreground">{t('details.perHr')}</span>
-                    </>
-                  ) : (
-                    <>
-                      {studioInfo.price} SAR <span className="text-lg font-normal text-muted-foreground">{t('details.perHr')}</span>
-                    </>
-                  )}
+                <div className="text-3xl font-cinematic font-bold text-foreground flex items-center gap-2">
+                  <span>{studioInfo.price}</span>
+                  <SarSymbol className="w-8 h-8 text-primary shrink-0" />
+                  <span className="text-lg font-normal text-muted-foreground">{t('details.perHr')}</span>
                 </div>
               </div>
               <Button 
@@ -488,7 +478,7 @@ export default function StudioDetails() {
         </div>
 
         {/* Reviews Section */}
-        <div className="mt-24 pt-16 border-t border-border/60">
+        <div className="mt-20 pt-8">
           <h2 className="text-3xl font-cinematic font-bold mb-12 flex items-center gap-3">
             <Star className="w-8 h-8 text-primary fill-primary" />
             {tr.reviewsTitle}

@@ -1,12 +1,12 @@
 import { StudioBooking, ServiceBooking, EquipmentBooking } from '../models/Booking'
-import { supabaseServerClient, isSupabaseConfigured } from '../config'
+import { supabase, isSupabaseConfigured } from '@/lib/supabaseClient'
 
 export class BookingRepository {
   // STUDIO BOOKINGS
   async getStudioBookings(): Promise<StudioBooking[]> {
-    if (isSupabaseConfigured) {
+    if (isSupabaseConfigured && supabase) {
       try {
-        const { data, error } = await supabaseServerClient.from('bookings').select('*').order('created_at', { ascending: false })
+        const { data, error } = await supabase.from('bookings').select('*').order('created_at', { ascending: false })
         if (data && !error) {
           return data.map((b: any) => ({
             id: b.id,
@@ -39,7 +39,7 @@ export class BookingRepository {
   }
 
   async createStudioBooking(booking: StudioBooking): Promise<string | boolean> {
-    if (isSupabaseConfigured) {
+    if (isSupabaseConfigured && supabase) {
       try {
         const payload = {
           studio_id: booking.studio_id,
@@ -54,7 +54,7 @@ export class BookingRepository {
           total_price: booking.total_price,
           status: booking.status || 'Confirmed'
         }
-        const { data, error } = await supabaseServerClient.from('bookings').insert(payload).select('id')
+        const { data, error } = await supabase.from('bookings').insert(payload).select('id')
         if (!error && data && data.length > 0) return data[0].id
       } catch (e) {
         console.error("BookingRepository.createStudioBooking error:", e)
@@ -73,9 +73,9 @@ export class BookingRepository {
 
   // SERVICE BOOKINGS
   async getServiceBookings(): Promise<ServiceBooking[]> {
-    if (isSupabaseConfigured) {
+    if (isSupabaseConfigured && supabase) {
       try {
-        const { data, error } = await supabaseServerClient.from('booking_services').select('*').order('created_at', { ascending: false })
+        const { data, error } = await supabase.from('booking_services').select('*').order('created_at', { ascending: false })
         if (data && !error) {
           return data.map((b: any) => ({
             id: b.id,
@@ -106,7 +106,7 @@ export class BookingRepository {
   }
 
   async createServiceBooking(booking: ServiceBooking): Promise<string | boolean> {
-    if (isSupabaseConfigured) {
+    if (isSupabaseConfigured && supabase) {
       try {
         const payload = {
           service_id: booking.service_id,
@@ -119,7 +119,7 @@ export class BookingRepository {
           total_price: booking.total_price,
           status: booking.status || 'Confirmed'
         }
-        const { data, error } = await supabaseServerClient.from('booking_services').insert(payload).select('id')
+        const { data, error } = await supabase.from('booking_services').insert(payload).select('id')
         if (!error && data && data.length > 0) return data[0].id
       } catch (e) {
         console.error("BookingRepository.createServiceBooking error:", e)
@@ -138,9 +138,9 @@ export class BookingRepository {
 
   // EQUIPMENT BOOKINGS
   async getEquipmentBookings(): Promise<EquipmentBooking[]> {
-    if (isSupabaseConfigured) {
+    if (isSupabaseConfigured && supabase) {
       try {
-        const { data, error } = await supabaseServerClient.from('booking_equipment').select('*').order('created_at', { ascending: false })
+        const { data, error } = await supabase.from('booking_equipment').select('*').order('created_at', { ascending: false })
         if (data && !error) {
           return data.map((b: any) => ({
             id: b.id,
@@ -173,7 +173,7 @@ export class BookingRepository {
   }
 
   async createEquipmentBooking(booking: EquipmentBooking): Promise<string | boolean> {
-    if (isSupabaseConfigured) {
+    if (isSupabaseConfigured && supabase) {
       try {
         const payload = {
           equipment_ids: booking.equipment_ids,
@@ -188,7 +188,7 @@ export class BookingRepository {
           total_price: booking.total_price,
           status: booking.status || 'Confirmed'
         }
-        const { data, error } = await supabaseServerClient.from('booking_equipment').insert(payload).select('id')
+        const { data, error } = await supabase.from('booking_equipment').insert(payload).select('id')
         if (!error && data && data.length > 0) return data[0].id
       } catch (e) {
         console.error("BookingRepository.createEquipmentBooking error:", e)

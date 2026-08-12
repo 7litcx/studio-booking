@@ -1,5 +1,5 @@
 import { EquipmentItem } from '../models/Equipment'
-import { supabaseServerClient, isSupabaseConfigured } from '../config'
+import { supabase, isSupabaseConfigured } from '@/lib/supabaseClient'
 import { globalCacheService } from '../services/cache.service'
 
 export const DEFAULT_EQUIPMENT: EquipmentItem[] = [
@@ -38,9 +38,9 @@ export class EquipmentRepository {
 
     let result: EquipmentItem[] = DEFAULT_EQUIPMENT
 
-    if (isSupabaseConfigured) {
+    if (isSupabaseConfigured && supabase) {
       try {
-        const { data, error } = await supabaseServerClient.from('equipment').select('*').order('name', { ascending: true })
+        const { data, error } = await supabase.from('equipment').select('*').order('name', { ascending: true })
         if (data && !error && data.length > 0) {
           result = data.map((item: any) => ({
             id: item.id,
@@ -89,7 +89,7 @@ export class EquipmentRepository {
           image_url: item.image,
           status: item.status
         }
-        const { error } = await supabaseServerClient.from('equipment').upsert(payload)
+        const { error } = await supabase.from('equipment').upsert(payload)
         if (!error) success = true
       } catch (e) {
         console.error("EquipmentRepository.save error:", e)
@@ -111,9 +111,9 @@ export class EquipmentRepository {
 
   async delete(id: string): Promise<boolean> {
     let success = false
-    if (isSupabaseConfigured) {
+    if (isSupabaseConfigured && supabase) {
       try {
-        const { error } = await supabaseServerClient.from('equipment').delete().eq('id', id)
+        const { error } = await supabase.from('equipment').delete().eq('id', id)
         if (!error) success = true
       } catch (e) {
         console.error("EquipmentRepository.delete error:", e)

@@ -8,6 +8,7 @@ import { Coupon } from '@/backend/models/Coupon'
 import { DEFAULT_STUDIOS } from '@/backend/repositories/studio.repository'
 import { DEFAULT_EQUIPMENT } from '@/backend/repositories/equipment.repository'
 import { DEFAULT_SERVICES } from '@/backend/repositories/service.repository'
+import { supabase } from './supabaseClient'
 
 export type { Studio, ServiceItem, EquipmentItem, StudioBooking, ServiceBooking, EquipmentBooking, StudioReview, ServiceReview, Coupon }
 export type Booking = StudioBooking
@@ -87,9 +88,30 @@ export const getStudioById = async (id: string): Promise<Studio | null> => {
   return res.data
 }
 
+async function getAuthHeaders(): Promise<HeadersInit> {
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' }
+  if (supabase) {
+    const { data: { session } } = await supabase.auth.getSession()
+    if (session?.access_token) {
+      headers['Authorization'] = `Bearer ${session.access_token}`
+    }
+  }
+  return headers
+}
+
 export const saveStudio = async (studio: Studio): Promise<boolean> => {
-  const res = await globalApiRouter.studioController.createOrUpdateStudio(studio)
-  return res.success
+  try {
+    const headers = await getAuthHeaders()
+    const res = await fetch('/api/admin/studios', {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(studio)
+    })
+    return res.ok
+  } catch (e) {
+    console.error("saveStudio error:", e)
+    return false
+  }
 }
 
 export const saveStudios = async (studios: Studio[]): Promise<boolean> => {
@@ -102,8 +124,17 @@ export const saveStudios = async (studios: Studio[]): Promise<boolean> => {
 }
 
 export const deleteStudio = async (id: string): Promise<boolean> => {
-  const res = await globalApiRouter.studioController.deleteStudio(id)
-  return res.success
+  try {
+    const headers = await getAuthHeaders()
+    const res = await fetch(`/api/admin/studios?id=${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+      headers
+    })
+    return res.ok
+  } catch (e) {
+    console.error("deleteStudio error:", e)
+    return false
+  }
 }
 
 // STUDIO CALENDAR AVAILABILITY MANAGEMENT (Returns array of unavailable dates string[])
@@ -151,8 +182,18 @@ export const getServiceById = async (id: string): Promise<ServiceItem | null> =>
 }
 
 export const saveService = async (service: ServiceItem): Promise<boolean> => {
-  const res = await globalApiRouter.serviceController.createOrUpdateService(service)
-  return res.success
+  try {
+    const headers = await getAuthHeaders()
+    const res = await fetch('/api/admin/services', {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(service)
+    })
+    return res.ok
+  } catch (e) {
+    console.error("saveService error:", e)
+    return false
+  }
 }
 
 export const saveServices = async (services: ServiceItem[]): Promise<boolean> => {
@@ -167,8 +208,17 @@ export const saveServices = async (services: ServiceItem[]): Promise<boolean> =>
 export const saveServiceItem = saveService
 
 export const deleteService = async (id: string): Promise<boolean> => {
-  const res = await globalApiRouter.serviceController.deleteService(id)
-  return res.success
+  try {
+    const headers = await getAuthHeaders()
+    const res = await fetch(`/api/admin/services?id=${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+      headers
+    })
+    return res.ok
+  } catch (e) {
+    console.error("deleteService error:", e)
+    return false
+  }
 }
 
 export const deleteServiceItem = deleteService
@@ -180,8 +230,18 @@ export const getEquipment = async (): Promise<EquipmentItem[]> => {
 }
 
 export const saveEquipmentItem = async (item: EquipmentItem): Promise<boolean> => {
-  const res = await globalApiRouter.equipmentController.createOrUpdateEquipment(item)
-  return res.success
+  try {
+    const headers = await getAuthHeaders()
+    const res = await fetch('/api/admin/equipment', {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(item)
+    })
+    return res.ok
+  } catch (e) {
+    console.error("saveEquipmentItem error:", e)
+    return false
+  }
 }
 
 export const saveEquipment = async (items: EquipmentItem[]): Promise<boolean> => {
@@ -194,16 +254,35 @@ export const saveEquipment = async (items: EquipmentItem[]): Promise<boolean> =>
 }
 
 export const deleteEquipmentItem = async (id: string): Promise<boolean> => {
-  const res = await globalApiRouter.equipmentController.deleteEquipment(id)
-  return res.success
+  try {
+    const headers = await getAuthHeaders()
+    const res = await fetch(`/api/admin/equipment?id=${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+      headers
+    })
+    return res.ok
+  } catch (e) {
+    console.error("deleteEquipmentItem error:", e)
+    return false
+  }
 }
 
 // COUPONS
 export const getCoupons = async (): Promise<Coupon[]> => {
-  if (typeof window === 'undefined') return []
-  const stored = localStorage.getItem("dynamic_coupons")
-  if (stored) {
-    try { return JSON.parse(stored) } catch(e) {}
+  try {
+    const headers = await getAuthHeaders()
+    const res = await fetch('/api/admin/coupons', { headers })
+    if (res.ok) {
+      const data = await res.json()
+      if (Array.isArray(data.coupons)) return data.coupons
+    }
+  } catch (e) {}
+
+  if (typeof window !== 'undefined') {
+    const stored = localStorage.getItem("dynamic_coupons")
+    if (stored) {
+      try { return JSON.parse(stored) } catch(e) {}
+    }
   }
   return [
     { id: "c1", code: "LUMIERE10", discount: 10, type: "percentage", status: "Active" },
@@ -212,6 +291,18 @@ export const getCoupons = async (): Promise<Coupon[]> => {
 }
 
 export const saveCoupon = async (coupon: Coupon): Promise<boolean> => {
+  try {
+    const headers = await getAuthHeaders()
+    const res = await fetch('/api/admin/coupons', {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(coupon)
+    })
+    if (res.ok) return true
+  } catch (e) {
+    console.error("saveCoupon error:", e)
+  }
+
   if (typeof window !== 'undefined') {
     const list = await getCoupons()
     const updated = list.some(c => c.id === coupon.id)
@@ -224,14 +315,26 @@ export const saveCoupon = async (coupon: Coupon): Promise<boolean> => {
 }
 
 // BOOKINGS
+export const getUserBookings = async (): Promise<{ studio: StudioBooking[]; service: ServiceBooking[]; equipment: EquipmentBooking[] }> => {
+  try {
+    const headers = await getAuthHeaders()
+    const res = await fetch('/api/bookings/me', { headers })
+    if (res.ok) {
+      return await res.json()
+    }
+  } catch (e) {
+    console.error("getUserBookings error:", e)
+  }
+  return { studio: [], service: [], equipment: [] }
+}
+
 export const getBookings = async (): Promise<StudioBooking[]> => {
   const res = await globalApiRouter.bookingController.getStudioBookings()
   return res.data
 }
 
 export const createBooking = async (booking: StudioBooking): Promise<string | boolean> => {
-  const res = await globalApiRouter.bookingController.createStudioBooking(booking)
-  return res.id || res.success
+  return createAuthenticatedBooking('studio', booking)
 }
 
 export const checkStudioAvailability = async (studioId: string, date: string, startTime: string, endTime: string): Promise<boolean> => {
@@ -252,8 +355,7 @@ export const getServiceBookings = async (): Promise<ServiceBooking[]> => {
 }
 
 export const createServiceBooking = async (booking: ServiceBooking): Promise<string | boolean> => {
-  const res = await globalApiRouter.bookingController.createServiceBooking(booking)
-  return res.id || res.success
+  return createAuthenticatedBooking('service', booking)
 }
 
 export const getEquipmentBookings = async (): Promise<EquipmentBooking[]> => {
@@ -262,8 +364,35 @@ export const getEquipmentBookings = async (): Promise<EquipmentBooking[]> => {
 }
 
 export const createEquipmentBooking = async (booking: EquipmentBooking): Promise<string | boolean> => {
-  const res = await globalApiRouter.bookingController.createEquipmentBooking(booking)
-  return res.id || res.success
+  return createAuthenticatedBooking('equipment', booking)
+}
+
+export type BookingResult = { success: true; id: string } | { success: false; error: string }
+
+export async function createAuthenticatedBookingDetails(kind: 'studio' | 'service' | 'equipment', booking: StudioBooking | ServiceBooking | EquipmentBooking): Promise<BookingResult> {
+  if (!supabase) return { success: false, error: 'Supabase client unavailable.' }
+  const { data: { session } } = await supabase.auth.getSession()
+  if (!session?.access_token) return { success: false, error: 'Sign in is required.' }
+  
+  try {
+    const response = await fetch(`/api/bookings/${kind}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${session.access_token}` },
+      body: JSON.stringify(booking),
+    })
+    const data = await response.json().catch(() => ({}))
+    if (!response.ok) {
+      return { success: false, error: data.error || `Failed to create ${kind} booking.` }
+    }
+    return { success: true, id: data.id }
+  } catch (e: any) {
+    return { success: false, error: e?.message || 'Network error while creating booking.' }
+  }
+}
+
+async function createAuthenticatedBooking(kind: 'studio' | 'service' | 'equipment', booking: StudioBooking | ServiceBooking | EquipmentBooking): Promise<string | boolean> {
+  const result = await createAuthenticatedBookingDetails(kind, booking)
+  return result.success ? result.id : false
 }
 
 // REVIEWS

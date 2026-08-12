@@ -3,15 +3,15 @@
 import { useState, useEffect } from 'react'
 import { useParams, useRouter } from 'next/navigation'
 import { motion, AnimatePresence } from 'framer-motion'
-import { Check, ChevronRight, ChevronLeft, Calendar as CalendarIcon, Clock, Minus, Plus } from 'lucide-react'
+import { Check, ChevronRight, ChevronLeft, Calendar as CalendarIcon, Clock, Minus, Plus, Users } from 'lucide-react'
 import { Button } from '../../../components/ui/button'
 import { Input } from '../../../components/ui/input'
 import { toast } from 'sonner'
 import { useLanguage } from '../../../lib/LanguageContext'
-import { getStudioAvailability, formatDate, getStudios, createBooking, Studio, getEquipment, getBookings, Booking as StudioBooking } from '../../../lib/availability'
+import { getStudioAvailability, formatDate, getStudios, createBooking, createAuthenticatedBookingDetails, Studio, getEquipment, getBookings, Booking as StudioBooking } from '../../../lib/availability'
 import { supabase, isSupabaseConfigured } from '../../../lib/supabaseClient'
+import { SarSymbol } from '../../../components/SarSymbol'
 import { useAuth } from '../../../lib/AuthContext'
-import { sendWhatsAppInvoice } from '../../../lib/whatsapp'
 
 const FALLBACK_EQUIPMENT_OPTIONS = [
   { id: 'e80a0a01-0000-0000-0000-000000000101', name: 'RED V-Raptor 8K VV', nameAr: 'كاميرا RED V-Raptor 8K VV', category: 'Cameras & Lenses', categoryAr: 'الكاميرات والعدسات', desc: 'Cinema camera', descAr: 'كاميرا سينمائية', price: 150, image: '', status: 'Available' },
@@ -118,6 +118,7 @@ export default function Booking() {
   const [date, setDate] = useState('')
   const [time, setTime] = useState('')
   const [duration, setDuration] = useState('1')
+  const [guestCount, setGuestCount] = useState(1)
   const [selectedEquipment, setSelectedEquipment] = useState<string[]>([])
   const [equipmentOptions, setEquipmentOptions] = useState<any[]>(FALLBACK_EQUIPMENT_OPTIONS)
   const [existingBookings, setExistingBookings] = useState<StudioBooking[]>([])
@@ -213,9 +214,20 @@ export default function Booking() {
   }
 
   const handleNextStep = () => {
-    if (step === 1 && (!date || !time)) {
-      toast.error(t('book.errorDateTime'))
-      return
+    if (step === 1) {
+      if (!date || !time) {
+        toast.error(t('book.errorDateTime'))
+        return
+      }
+      if (isPast(date)) {
+        toast.error(language === 'ar' ? 'تاريخ الحجز لا يمكن أن يكون في الماضي!' : 'Booking date cannot be in the past!')
+        return
+      }
+      const studioCap = currentStudio?.capacity || 50
+      if (guestCount > studioCap) {
+        toast.error(language === 'ar' ? `عدد الضيوف يتجاوز سعة الاستوديو القصوى (${studioCap} أشخاص)!` : `Guest count exceeds maximum studio capacity of ${studioCap}!`)
+        return
+      }
     }
     if (step === 2 && selectedEquipment.length === 0) {
       toast.warning(t('book.warnNoEquipment'))
@@ -254,6 +266,17 @@ export default function Booking() {
       return
     }
 
+    if (isPast(date)) {
+      toast.error(language === 'ar' ? 'تاريخ الحجز لا يمكن أن يكون في الماضي!' : 'Booking date cannot be in the past!')
+      return
+    }
+
+    const studioCap = currentStudio?.capacity || 50
+    if (guestCount > studioCap) {
+      toast.error(language === 'ar' ? `عدد الضيوف يتجاوز سعة الاستوديو القصوى (${studioCap} أشخاص)!` : `Guest count exceeds maximum studio capacity of ${studioCap}!`)
+      return
+    }
+
     if (isTimeSlotBooked(time, duration)) {
       toast.error(language === 'ar' ? 'عذراً، هذه الفترة الزمنية تم حجزها بالفعل من قبل عميل آخر!' : 'Sorry, this time slot is already booked!')
       return
@@ -261,52 +284,35 @@ export default function Booking() {
 
     const total = calculateTotal()
     const slots = generateTimeSlots(time, duration)
-    const startTimeVal = time || (slots[0] || '08:00')
-    const endTimeVal = slots.length > 0 ? slots[slots.length - 1] : '09:00'
+    const startTimeVal = time || '09:00'
+    const [h, m] = startTimeVal.split(':').map(Number)
+    const totalMin = h * 60 + m + Math.round(parseFloat(duration) * 60)
+    const endH = Math.floor(totalMin / 60)
+    const endM = totalMin % 60
+    const endTimeVal = `${String(endH).padStart(2, '0')}:${String(endM).padStart(2, '0')}`
 
-    createBooking({
+    createAuthenticatedBookingDetails('studio', {
       studio_id: id || '1',
       studio_name: currentStudio?.name || 'Studio Room',
       studio_name_ar: currentStudio?.nameAr || 'غرفة استوديو',
       booking_date: date,
       start_time: startTimeVal,
       end_time: endTimeVal,
+      guest_count: guestCount,
       time_slots: slots,
       customer_name: phone ? `${name} | ${phone}` : name,
       customer_email: email,
       total_price: total,
       status: 'Confirmed'
-    }).then((success) => {
-      if (success) {
-        toast.success(t('book.successMessage'))
-        
-        // Send PDF invoice via WhatsApp to the customer
-        try {
-          const bookingIdStr = typeof success === 'string' ? success : `BK-${Math.floor(1000 + Math.random() * 9000)}`
-          sendWhatsAppInvoice({
-            bookingId: bookingIdStr,
-            type: 'studio',
-            name,
-            email,
-            phone,
-            date,
-            time: `${time} (${duration} ${language === 'ar' ? 'ساعة/ساعات' : 'Hour(s)'})`,
-            total,
-            title: language === 'ar' ? (currentStudio?.nameAr || currentStudio?.name || '') : (currentStudio?.name || ''),
-            duration,
-            discount: couponDiscount,
-            lang: language as 'ar' | 'en'
-          })
-        } catch (err) {
-          console.error("Failed to send WhatsApp invoice:", err)
-        }
-
-        setTimeout(() => {
-          router.push('/dashboard')
-        }, 1500)
-      } else {
-        toast.error('Failed to create booking')
+    }).then((result) => {
+      if ('error' in result) {
+        toast.error(result.error || (language === 'ar' ? 'فشل في إنشاء الحجز' : 'Failed to create booking'))
+        return
       }
+      toast.success(t('book.successMessage'))
+      setTimeout(() => {
+        router.push('/dashboard')
+      }, 1500)
     })
   }
 
@@ -519,6 +525,64 @@ export default function Booking() {
                       </span>
                     </div>
                   </div>
+
+                  {/* Guest Count Field */}
+                  <div className="space-y-4">
+                    <label className="text-sm font-medium text-muted-foreground block flex items-center justify-between">
+                      <span className="flex items-center gap-2">
+                        <Users className="w-4 h-4 text-primary" />
+                        {language === 'ar' ? 'عدد الضيوف' : 'Number of Guests'}
+                      </span>
+                      {currentStudio?.capacity && (
+                        <span className="text-xs text-muted-foreground">
+                          ({language === 'ar' ? `السعة القصوى: ${currentStudio.capacity}` : `Max capacity: ${currentStudio.capacity}`})
+                        </span>
+                      )}
+                    </label>
+                    <div className="flex items-center gap-4">
+                      <div className="flex items-center bg-foreground/[0.03] border border-border h-12 rounded-xl px-2 w-full max-w-[200px] justify-between shadow-inner">
+                        <button
+                          type="button"
+                          onClick={() => setGuestCount(prev => Math.max(1, prev - 1))}
+                          className="w-8 h-8 rounded-lg flex items-center justify-center text-foreground/75 hover:text-white hover:bg-primary cursor-pointer transition-all active:scale-90"
+                        >
+                          <Minus className="w-4 h-4" />
+                        </button>
+                        <input
+                          type="number"
+                          min="1"
+                          max={currentStudio?.capacity || 50}
+                          value={guestCount}
+                          onChange={e => {
+                            const val = parseInt(e.target.value) || 1
+                            const maxCap = currentStudio?.capacity || 50
+                            if (val > maxCap) {
+                              toast.warning(language === 'ar' ? `الحد الأقصى لعدد الضيوف هو ${maxCap}` : `Maximum capacity is ${maxCap}`)
+                            }
+                            setGuestCount(Math.min(maxCap, Math.max(1, val)))
+                          }}
+                          className="bg-transparent text-center font-bold text-foreground w-12 focus:outline-none [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none text-base"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setGuestCount(prev => {
+                            const maxCap = currentStudio?.capacity || 50
+                            if (prev >= maxCap) {
+                              toast.warning(language === 'ar' ? `الحد الأقصى لعدد الضيوف هو ${maxCap}` : `Maximum capacity is ${maxCap}`)
+                              return prev
+                            }
+                            return prev + 1
+                          })}
+                          className="w-8 h-8 rounded-lg flex items-center justify-center text-foreground/75 hover:text-white hover:bg-primary cursor-pointer transition-all active:scale-90"
+                        >
+                          <Plus className="w-4 h-4" />
+                        </button>
+                      </div>
+                      <span className="text-sm font-semibold text-muted-foreground">
+                        {language === 'ar' ? 'شخص / أشخاص' : 'Guest(s)'}
+                      </span>
+                    </div>
+                  </div>
                 </div>
               </div>
 
@@ -614,9 +678,12 @@ export default function Booking() {
                         {selectedEquipment.map(eqId => {
                           const eq = equipmentOptions.find(o => o.id === eqId)
                           return (
-                            <div key={eqId} className="flex justify-between text-xs text-muted-foreground">
+                            <div key={eqId} className="flex justify-between text-xs text-muted-foreground items-center">
                               <span>{language === 'ar' ? (eq?.nameAr || eq?.name) : eq?.name}</span>
-                              <span>{language === 'ar' ? `${eq?.price} ر.س` : `${eq?.price} SAR`}</span>
+                              <span className="flex items-center gap-1">
+                                <span>{eq?.price}</span>
+                                <SarSymbol className="w-4 h-4 text-primary shrink-0" />
+                              </span>
                             </div>
                           )
                         })}
@@ -625,21 +692,23 @@ export default function Booking() {
                     
                     {/* Subtotal & Discount Breakdown */}
                     <div className="pt-3 border-t border-border space-y-2">
-                      <div className="flex justify-between text-xs text-muted-foreground">
+                      <div className="flex justify-between text-xs text-muted-foreground items-center">
                         <span>{language === 'ar' ? 'المجموع الفرعي' : 'Subtotal'}</span>
-                        <span>
-                          {language === 'ar' 
-                            ? `${(currentStudio ? currentStudio.price : 150) * parseInt(duration) + selectedEquipment.reduce((acc, eqId) => acc + (equipmentOptions.find(o => o.id === eqId)?.price || 0), 0)} ر.س` 
-                            : `${(currentStudio ? currentStudio.price : 150) * parseInt(duration) + selectedEquipment.reduce((acc, eqId) => acc + (equipmentOptions.find(o => o.id === eqId)?.price || 0), 0)} SAR`}
+                        <span className="flex items-center gap-1 font-semibold">
+                          <span>
+                            {(currentStudio ? currentStudio.price : 150) * parseInt(duration) + selectedEquipment.reduce((acc, eqId) => acc + (equipmentOptions.find(o => o.id === eqId)?.price || 0), 0)}
+                          </span>
+                          <SarSymbol className="w-4 h-4 text-primary shrink-0" />
                         </span>
                       </div>
                       {couponDiscount > 0 && (
-                        <div className="flex justify-between text-xs text-green-500 font-semibold">
+                        <div className="flex justify-between text-xs text-green-500 font-semibold items-center">
                           <span>{language === 'ar' ? 'الخصم المطبق' : 'Applied Discount'} ({couponDiscount}%)</span>
-                          <span>
-                            {language === 'ar'
-                              ? `-${Math.round(((currentStudio ? currentStudio.price : 150) * parseInt(duration) + selectedEquipment.reduce((acc, eqId) => acc + (equipmentOptions.find(o => o.id === eqId)?.price || 0), 0)) * couponDiscount / 100)} ر.س`
-                              : `-${Math.round(((currentStudio ? currentStudio.price : 150) * parseInt(duration) + selectedEquipment.reduce((acc, eqId) => acc + (equipmentOptions.find(o => o.id === eqId)?.price || 0), 0)) * couponDiscount / 100)} SAR`}
+                          <span className="flex items-center gap-1">
+                            <span>
+                              -{Math.round(((currentStudio ? currentStudio.price : 150) * parseInt(duration) + selectedEquipment.reduce((acc, eqId) => acc + (equipmentOptions.find(o => o.id === eqId)?.price || 0), 0)) * couponDiscount / 100)}
+                            </span>
+                            <SarSymbol className="w-4 h-4 text-green-500 shrink-0" />
                           </span>
                         </div>
                       )}
@@ -648,8 +717,9 @@ export default function Booking() {
                     {/* Total */}
                     <div className="pt-4 border-t border-border flex justify-between items-center text-lg font-bold">
                       <span>{t('book.summaryTotal')}</span>
-                      <span className="text-primary">
-                        {language === 'ar' ? `${calculateTotal()} ر.س` : `${calculateTotal()} SAR`}
+                      <span className="text-primary flex items-center gap-1.5 font-bold text-xl">
+                        <span>{calculateTotal()}</span>
+                        <SarSymbol className="w-7 h-7 text-primary shrink-0" />
                       </span>
                     </div>
 

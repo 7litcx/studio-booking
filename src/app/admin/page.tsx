@@ -27,7 +27,9 @@ import {
   Languages
 } from 'lucide-react'
 import { translateArabicToEnglish } from '../../lib/translate'
-import { useLanguage } from '../../lib/LanguageContext'
+import { useLanguage } from '@/lib/LanguageContext'
+import { useRouter } from 'next/navigation'
+import { SarSymbol } from '@/components/SarSymbol'
 import * as XLSX from 'xlsx'
 import { 
   getStudioAvailability, 
@@ -46,8 +48,7 @@ import {
   getServices,
   saveServiceItem,
   deleteServiceItem,
-  getServiceBookings,
-  createServiceBooking
+  getServiceBookings
 } from '../../lib/availability'
 import type { Studio, Booking, Coupon, EquipmentItem, EquipmentBooking, ServiceItem, ServiceBooking } from '../../lib/availability'
 import { supabase, isSupabaseConfigured } from '../../lib/supabaseClient'
@@ -992,7 +993,7 @@ export default function Admin() {
   const uniqueCustomersCount = new Set(dateFilteredBookings.map(b => b.customer_email)).size
 
   const ANALYTICS = {
-    revenue: language === 'ar' ? `${computedRevenue.toLocaleString()} ر.س` : `${computedRevenue.toLocaleString()} SAR`,
+    revenue: `${computedRevenue.toLocaleString()} ﷼`,
     bookings: String(dateFilteredBookings.length + dateFilteredEquipmentBookings.length),
     utilization: "72%",
     customers: String(uniqueCustomersCount || 92)
@@ -1863,9 +1864,9 @@ export default function Admin() {
                   </div>
                   
                   <div className="h-64 w-full flex items-end justify-between gap-4 pt-10 relative">
-                    <div className={`absolute top-10 border-t border-foreground/5 text-[10px] text-muted-foreground pt-1 ${language === 'ar' ? 'right-0 left-0' : 'left-0 right-0'}`}>$15k</div>
-                    <div className={`absolute top-28 border-t border-foreground/5 text-[10px] text-muted-foreground pt-1 ${language === 'ar' ? 'right-0 left-0' : 'left-0 right-0'}`}>$10k</div>
-                    <div className={`absolute top-44 border-t border-foreground/5 text-[10px] text-muted-foreground pt-1 ${language === 'ar' ? 'right-0 left-0' : 'left-0 right-0'}`}>$5k</div>
+                    <div className={`absolute top-10 border-t border-foreground/5 text-[10px] text-muted-foreground pt-1 ${language === 'ar' ? 'right-0 left-0' : 'left-0 right-0'}`}>15k ﷼</div>
+                    <div className={`absolute top-28 border-t border-foreground/5 text-[10px] text-muted-foreground pt-1 ${language === 'ar' ? 'right-0 left-0' : 'left-0 right-0'}`}>10k ﷼</div>
+                    <div className={`absolute top-44 border-t border-foreground/5 text-[10px] text-muted-foreground pt-1 ${language === 'ar' ? 'right-0 left-0' : 'left-0 right-0'}`}>5k ﷼</div>
                     
                     {chartData.map((data, idx) => (
                       <div key={idx} className="flex-1 flex flex-col items-center gap-3 z-10">
@@ -1918,7 +1919,12 @@ export default function Admin() {
                                 </div>
                               </div>
                             </td>
-                            <td className="py-4 font-bold text-foreground">${booking.revenue}</td>
+                            <td className="py-4 font-bold text-foreground align-middle whitespace-nowrap">
+                              <div className="flex items-center gap-1">
+                                <span>{booking.revenue ? Number(booking.revenue).toLocaleString() : '0'}</span>
+                                <SarSymbol className="h-4 w-auto dark:invert shrink-0" />
+                              </div>
+                            </td>
                             <td className="py-4 text-right">
                               <select
                                 value={booking.status?.toLowerCase().includes('pend') ? 'Pending' : booking.status}
@@ -2030,7 +2036,12 @@ export default function Admin() {
                                 </div>
                               </div>
                             </td>
-                            <td className="py-4 px-4 font-bold text-foreground">${booking.revenue}</td>
+                            <td className="py-4 px-4 font-bold text-foreground align-middle whitespace-nowrap">
+                              <div className="flex items-center gap-1">
+                                <span>{booking.revenue ? Number(booking.revenue).toLocaleString() : '0'}</span>
+                                <SarSymbol className="h-4 w-auto dark:invert shrink-0" />
+                              </div>
+                            </td>
                             <td className="py-4 px-4">
                               <select
                                 value={booking.status?.toLowerCase().includes('pend') ? 'Pending' : booking.status}
@@ -2142,8 +2153,11 @@ export default function Admin() {
                               </td>
                               
                               {/* Total Revenue */}
-                              <td className="py-4 px-4 font-bold text-foreground">
-                                ${booking.revenue ? Number(booking.revenue).toLocaleString() : '0'}
+                              <td className="py-4 px-4 font-bold text-foreground align-middle whitespace-nowrap">
+                                <div className="flex items-center gap-1">
+                                  <span>{booking.revenue ? Number(booking.revenue).toLocaleString() : '0'}</span>
+                                  <SarSymbol className="h-4 w-auto dark:invert shrink-0" />
+                                </div>
                               </td>
                               
                               {/* Status */}
@@ -2192,12 +2206,12 @@ export default function Admin() {
                           return (
                             <tr key={booking.id} className="hover:bg-foreground/5 transition-colors">
                               {/* Booking ID */}
-                              <td className="py-4 px-4 font-mono text-xs" title={booking.id}>
+                              <td className="py-4 px-4 font-mono text-xs align-middle" title={booking.id}>
                                 {booking.id ? (booking.id.startsWith('SRV-') ? booking.id : `SRV-${booking.id.substring(0, 8).toUpperCase()}`) : ''}
                               </td>
                               
                               {/* Customer */}
-                              <td className="py-4 px-4">
+                              <td className="py-4 px-4 align-middle">
                                 <div className="flex flex-col gap-0.5">
                                   <span className="font-semibold text-foreground text-sm">{customerName}</span>
                                   {customerPhone && (
@@ -2214,22 +2228,24 @@ export default function Admin() {
                               </td>
                               
                               {/* Service Booked */}
-                              <td className="py-4 px-4">
-                                <span className="bg-primary/10 text-primary border border-primary/20 px-3 py-1 rounded-lg text-xs font-semibold">
-                                  {booking.serviceTitle}
-                                </span>
+                              <td className="py-4 px-4 align-middle">
+                                <div className="flex items-center">
+                                  <span className="inline-flex items-center bg-primary/10 text-primary border border-primary/20 px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap shadow-xs">
+                                    {booking.serviceTitle}
+                                  </span>
+                                </div>
                               </td>
                               
                               {/* Date & Time */}
-                              <td className="py-4 px-4">
+                              <td className="py-4 px-4 align-middle">
                                 <div className="flex w-full justify-start" dir={language === 'ar' ? 'rtl' : 'ltr'}>
                                   <div className="flex flex-col gap-1 text-xs text-foreground font-semibold items-start" dir="ltr">
-                                    <span className="flex items-center gap-1.5">
+                                    <span className="flex items-center gap-1.5 whitespace-nowrap">
                                       <CalendarIcon className="w-3.5 h-3.5 text-primary shrink-0" />
                                       {booking.bookingDate}
                                     </span>
                                     {booking.timeSlot && (
-                                      <span className="flex items-center gap-1.5 text-muted-foreground font-normal">
+                                      <span className="flex items-center gap-1.5 text-muted-foreground font-normal whitespace-nowrap">
                                         <Clock className="w-3.5 h-3.5 text-muted-foreground/75 shrink-0" />
                                         {booking.timeSlot}
                                       </span>
@@ -2238,13 +2254,15 @@ export default function Admin() {
                                 </div>
                               </td>
                               
-                              {/* Total Revenue */}
-                              <td className="py-4 px-4 font-bold text-foreground">
-                                ${booking.revenue ? Number(booking.revenue).toLocaleString() : '0'}
+                              <td className="py-4 px-4 font-bold text-foreground align-middle whitespace-nowrap">
+                                <div className="flex items-center gap-1">
+                                  <span>{booking.revenue ? Number(booking.revenue).toLocaleString() : '0'}</span>
+                                  <SarSymbol className="h-4 w-auto dark:invert shrink-0" />
+                                </div>
                               </td>
                               
                               {/* Status */}
-                              <td className="py-4 px-4">
+                              <td className="py-4 px-4 align-middle">
                                 <select
                                   value={booking.status?.toLowerCase().includes('pend') ? 'Pending' : booking.status}
                                   onChange={(e) => handleUpdateServiceBookingStatus(booking.id, e.target.value)}
@@ -2299,7 +2317,11 @@ export default function Admin() {
                           <h3 className="text-xl font-bold font-cinematic mb-2 text-foreground">
                             {nameDisplay}
                           </h3>
-                          <span className="text-sm font-semibold text-muted-foreground">{language === 'ar' ? `${studio.price} ر.س / ساعة` : `${studio.price} SAR / hour`}</span>
+                          <div className="flex items-center gap-1 text-sm font-semibold text-muted-foreground">
+                            <span>{studio.price}</span>
+                            <SarSymbol className="h-4 w-auto dark:invert shrink-0" />
+                            <span>/ {language === 'ar' ? 'ساعة' : 'hour'}</span>
+                          </div>
                         </div>
                         <div className="flex flex-col gap-2 shrink-0">
                           <Button 
@@ -2437,17 +2459,26 @@ export default function Admin() {
                 <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
                   <div className="glass-card p-6 rounded-2xl relative overflow-hidden">
                     <span className="text-xs text-muted-foreground uppercase tracking-wider block mb-2">{language === 'ar' ? 'إجمالي المبالغ المستلمة' : 'Total Revenue'}</span>
-                    <span className="text-3xl font-cinematic font-bold block mb-1 text-emerald-400">{language === 'ar' ? `${totalPaid.toLocaleString()} ر.س` : `${totalPaid.toLocaleString()} SAR`}</span>
+                    <div className="flex items-center gap-1.5 text-3xl font-cinematic font-bold text-emerald-400 mb-1">
+                      <span>{totalPaid.toLocaleString()}</span>
+                      <SarSymbol className="h-7 w-auto dark:invert shrink-0" />
+                    </div>
                     <span className="text-xs text-muted-foreground">{language === 'ar' ? 'جميع المعاملات المكتملة' : 'All completed transactions'}</span>
                   </div>
                   <div className="glass-card p-6 rounded-2xl relative overflow-hidden">
                     <span className="text-xs text-muted-foreground uppercase tracking-wider block mb-2">{language === 'ar' ? 'قيد الانتظار' : 'Pending'}</span>
-                    <span className="text-3xl font-cinematic font-bold block mb-1 text-yellow-400">{language === 'ar' ? `${totalPending.toLocaleString()} ر.س` : `${totalPending.toLocaleString()} SAR`}</span>
+                    <div className="flex items-center gap-1.5 text-3xl font-cinematic font-bold text-yellow-400 mb-1">
+                      <span>{totalPending.toLocaleString()}</span>
+                      <SarSymbol className="h-7 w-auto dark:invert shrink-0" />
+                    </div>
                     <span className="text-xs text-muted-foreground">{language === 'ar' ? 'في انتظار استلام الأموال' : 'Awaiting payment confirmation'}</span>
                   </div>
                   <div className="glass-card p-6 rounded-2xl relative overflow-hidden">
                     <span className="text-xs text-muted-foreground uppercase tracking-wider block mb-2">{language === 'ar' ? 'المبالغ المستردة' : 'Total Refunded'}</span>
-                    <span className="text-3xl font-cinematic font-bold block mb-1 text-rose-400">{language === 'ar' ? `${totalRefunded.toLocaleString()} ر.س` : `${totalRefunded.toLocaleString()} SAR`}</span>
+                    <div className="flex items-center gap-1.5 text-3xl font-cinematic font-bold text-rose-400 mb-1">
+                      <span>{totalRefunded.toLocaleString()}</span>
+                      <SarSymbol className="h-7 w-auto dark:invert shrink-0" />
+                    </div>
                     <span className="text-xs text-muted-foreground">{language === 'ar' ? 'تمت إعادتها للعملاء' : 'Returned to client accounts'}</span>
                   </div>
                 </div>
@@ -2471,7 +2502,12 @@ export default function Admin() {
                           <td className="py-4 font-mono text-xs">{pay.id}</td>
                           <td className="py-4 font-semibold text-foreground">{pay.invoice}</td>
                           <td className="py-4 text-muted-foreground">{pay.customer}</td>
-                          <td className="py-4 font-bold text-foreground">{language === 'ar' ? `${pay.amount} ر.س` : `${pay.amount} SAR`}</td>
+                          <td className="py-4 font-bold text-foreground whitespace-nowrap">
+                            <div className="flex items-center gap-1">
+                              <span>{pay.amount}</span>
+                              <SarSymbol className="h-4 w-auto dark:invert shrink-0" />
+                            </div>
+                          </td>
                           <td className="py-4">{pay.method}</td>
                           <td className="py-4">{pay.date}</td>
                           <td className="py-4 text-right flex items-center justify-end gap-2">
@@ -2558,7 +2594,11 @@ export default function Admin() {
 
                           <div className="mt-4 flex justify-between items-center text-sm font-semibold border-t border-border/40 pt-4">
                             <span className="text-muted-foreground">{language === 'ar' ? 'السعر اليومي' : 'Daily Price'}</span>
-                            <span className="text-primary font-bold text-lg">{language === 'ar' ? `${item.price} ر.س / يوم` : `${item.price} SAR / day`}</span>
+                            <div className="flex items-center gap-1 text-primary font-bold text-lg">
+                              <span>{item.price}</span>
+                              <SarSymbol className="h-5 w-auto dark:invert shrink-0" />
+                              <span className="text-xs font-normal text-muted-foreground">/ {language === 'ar' ? 'يوم' : 'day'}</span>
+                            </div>
                           </div>
                         </div>
 
@@ -2797,25 +2837,34 @@ export default function Admin() {
                   <div className="glass-card p-6 rounded-2xl relative overflow-hidden">
                     <div className="absolute top-0 right-0 w-24 h-24 bg-emerald-500/5 rounded-full blur-2xl pointer-events-none" />
                     <span className="text-xs text-muted-foreground uppercase tracking-wider block mb-2">{language === 'ar' ? 'اجمالي العائدات' : 'Total Revenue'}</span>
-                    <span className="text-3xl font-cinematic font-bold block mb-1 text-emerald-400">${reportsData.totalRev.toLocaleString()}</span>
+                    <div className="flex items-center gap-1.5 text-3xl font-cinematic font-bold text-emerald-400 mb-1">
+                      <span>{reportsData.totalRev.toLocaleString()}</span>
+                      <SarSymbol className="h-7 w-auto dark:invert shrink-0" />
+                    </div>
                     <span className="text-xs text-muted-foreground">{language === 'ar' ? 'شامل حجوزات الاستوديو والمعدات' : 'Combined studio & gear rentals'}</span>
                   </div>
                   <div className="glass-card p-6 rounded-2xl relative overflow-hidden">
                     <div className="absolute top-0 right-0 w-24 h-24 bg-primary/5 rounded-full blur-2xl pointer-events-none" />
                     <span className="text-xs text-muted-foreground uppercase tracking-wider block mb-2">{language === 'ar' ? 'عائدات الاستوديوهات' : 'Studio Revenue'}</span>
-                    <span className="text-3xl font-cinematic font-bold block mb-1 text-foreground">${reportsData.studioRev.toLocaleString()}</span>
+                    <div className="flex items-center gap-1.5 text-3xl font-cinematic font-bold text-foreground mb-1">
+                      <span>{reportsData.studioRev.toLocaleString()}</span>
+                      <SarSymbol className="h-7 w-auto dark:invert shrink-0" />
+                    </div>
                     <span className="text-xs text-muted-foreground">{language === 'ar' ? 'حجوزات المساحات والمواقع' : 'From space and stage bookings'}</span>
                   </div>
                   <div className="glass-card p-6 rounded-2xl relative overflow-hidden">
                     <div className="absolute top-0 right-0 w-24 h-24 bg-blue-500/5 rounded-full blur-2xl pointer-events-none" />
                     <span className="text-xs text-muted-foreground uppercase tracking-wider block mb-2">{language === 'ar' ? 'عائدات المعدات' : 'Equipment Revenue'}</span>
-                    <span className="text-3xl font-cinematic font-bold block mb-1 text-foreground">${reportsData.eqRev.toLocaleString()}</span>
+                    <div className="flex items-center gap-1.5 text-3xl font-cinematic font-bold text-foreground mb-1">
+                      <span>{reportsData.eqRev.toLocaleString()}</span>
+                      <SarSymbol className="h-7 w-auto dark:invert shrink-0" />
+                    </div>
                     <span className="text-xs text-muted-foreground">{language === 'ar' ? 'تأجير الكاميرات والإضاءة' : 'From gear and accessory rentals'}</span>
                   </div>
                   <div className="glass-card p-6 rounded-2xl relative overflow-hidden">
                     <div className="absolute top-0 right-0 w-24 h-24 bg-primary-glow/5 rounded-full blur-2xl pointer-events-none" />
                     <span className="text-xs text-muted-foreground uppercase tracking-wider block mb-2">{language === 'ar' ? 'اجمالي الحجوزات' : 'Total Bookings'}</span>
-                    <span className="text-3xl font-cinematic font-bold block mb-1 text-primary">${(reportsData.activeStudioBookings + reportsData.activeEqBookings).toLocaleString()}</span>
+                    <span className="text-3xl font-cinematic font-bold block mb-1 text-primary">{(reportsData.activeStudioBookings + reportsData.activeEqBookings).toLocaleString()}</span>
                     <span className="text-xs text-muted-foreground">{language === 'ar' ? 'الحجوزات المؤكدة والمكتملة' : 'Confirmed and completed bookings'}</span>
                   </div>
                 </div>
@@ -2832,7 +2881,7 @@ export default function Admin() {
                           <div key={idx} className="space-y-2">
                             <div className="flex justify-between text-sm">
                               <span className="font-semibold">{language === 'ar' ? s.nameAr : s.name}</span>
-                              <span className="text-muted-foreground">{s.count} {language === 'ar' ? 'حجوزات' : 'bookings'} | <span className="text-foreground font-bold">${s.revenue.toLocaleString()}</span></span>
+                              <span className="text-muted-foreground flex items-center gap-1">{s.count} {language === 'ar' ? 'حجوزات' : 'bookings'} | <span className="text-foreground font-bold flex items-center gap-1 inline-flex"><span>{s.revenue.toLocaleString()}</span><SarSymbol className="h-3.5 w-auto dark:invert shrink-0" /></span></span>
                             </div>
                             <div className="h-2 bg-foreground/5 rounded-full overflow-hidden">
                               <div className="h-full bg-gradient-to-r from-primary to-primary-accent rounded-full" style={{ width: `${pct}%` }} />
@@ -3060,7 +3109,7 @@ export default function Admin() {
                     <Languages className="w-3.5 h-3.5 text-primary" />
                     {isTranslatingStudio 
                       ? (language === 'ar' ? 'جاري الترجمة...' : 'Translating...') 
-                      : (language === 'ar' ? 'ترجمة آليّة للإنجليزية ✨' : 'Auto Translate ✨')}
+                      : (language === 'ar' ? 'ترجمة آليّة للإنجليزية' : 'Auto Translate')}
                   </button>
                 </div>
                 <button 
@@ -3524,7 +3573,7 @@ export default function Admin() {
                     <Languages className="w-3.5 h-3.5 text-primary" />
                     {isTranslatingEquipment 
                       ? (language === 'ar' ? 'جاري الترجمة...' : 'Translating...') 
-                      : (language === 'ar' ? 'ترجمة آليّة للإنجليزية ✨' : 'Auto Translate ✨')}
+                      : (language === 'ar' ? 'ترجمة آليّة للإنجليزية' : 'Auto Translate')}
                   </button>
                 </div>
                 <button 
@@ -3749,7 +3798,7 @@ export default function Admin() {
                     <Languages className="w-3.5 h-3.5 text-primary" />
                     {isTranslatingService 
                       ? (language === 'ar' ? 'جاري الترجمة...' : 'Translating...') 
-                      : (language === 'ar' ? 'ترجمة آليّة للإنجليزية ✨' : 'Auto Translate ✨')}
+                      : (language === 'ar' ? 'ترجمة آليّة للإنجليزية' : 'Auto Translate')}
                   </button>
                 </div>
                 <button 

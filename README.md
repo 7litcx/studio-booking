@@ -1,32 +1,45 @@
-# React + TypeScript + Vite
+# Lumiere Studios
 
-This template provides a minimal setup to get React working in Vite with HMR and some Oxlint rules.
+Next.js application for studio, equipment, and production-service bookings.
 
-Currently, two official plugins are available:
+## Run locally
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
-
-## React Compiler
-
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
-
-## Expanding the Oxlint configuration
-
-If you are developing a production application, we recommend enabling type-aware lint rules by installing `oxlint-tsgolint` and editing `.oxlintrc.json`:
-
-```json
-{
-  "$schema": "./node_modules/oxlint/configuration_schema.json",
-  "plugins": ["react", "typescript", "oxc"],
-  "options": {
-    "typeAware": true
-  },
-  "rules": {
-    "react/rules-of-hooks": "error",
-    "react/only-export-components": ["warn", { "allowConstantExport": true }]
-  }
-}
+```bash
+npm install
+copy .env.example .env.local
+npm run dev
 ```
 
-See the [Oxlint rules documentation](https://oxc.rs/docs/guide/usage/linter/rules) for the full list of rules and categories.
+Use the values in `.env.example` as placeholders only. Set `NEXT_PUBLIC_APP_URL`
+to the exact public site origin, including `https` in production.
+
+## Checks
+
+```bash
+npm run lint
+npx tsc --noEmit
+npm run build
+```
+
+## Security model
+
+- Supabase users are authenticated in the browser with the publishable/anon key.
+- Administrator access is controlled only by `app_metadata.role = 'admin'`.
+  Never grant that role from the client or from `user_metadata`.
+- `SUPABASE_SERVICE_ROLE_KEY` is server-only. Do not add `NEXT_PUBLIC_` to it.
+- Invoice PDFs are created only from database records; customer data is never
+  accepted from invoice URL parameters.
+- The legacy `supabase_setup.sql` file is intentionally non-executable. It used
+  to disable RLS. Implement and test RLS policies against the live schema before
+  enabling them.
+
+## Before production
+
+1. Move booking creation and all admin mutations to authenticated route handlers
+   or server actions.
+2. Add `user_id` ownership to bookings, favourites, and reviews, then enable RLS
+   with ownership policies and a separate admin policy based on app metadata.
+3. Use a shared rate limiter (Redis/Upstash or platform edge controls); the
+   in-memory limiter only protects a single running instance.
+4. Add end-to-end tests for authentication, booking conflicts, coupons, invoices,
+   and admin authorization.

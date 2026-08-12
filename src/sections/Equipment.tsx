@@ -4,6 +4,7 @@ import { Camera, Lightbulb, Mic } from 'lucide-react'
 import Link from 'next/link'
 import { useLanguage } from '../lib/LanguageContext'
 import { getEquipment, getCachedEquipment, safeSetLocalStorage, EquipmentItem } from '../lib/availability'
+import { SarSymbol } from '../components/SarSymbol'
 
 const mapCategory = (cat: string) => {
   if (!cat) return 'cameras';
@@ -102,22 +103,36 @@ export default function Equipment() {
                 className="glass-card rounded-2xl overflow-hidden group hover:border-primary/40 transition-colors duration-300"
               >
                 <div className="relative aspect-video overflow-hidden">
-                  <div className="absolute inset-0 bg-black/40 z-10 transition-opacity duration-300 group-hover:opacity-20" />
+                  <div className="absolute inset-0 bg-black/20 z-10 transition-opacity duration-300 group-hover:opacity-0" />
                   <img 
                     src={item.image} 
                     alt={language === 'ar' ? (item.nameAr || item.name) : item.name} 
                     className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-105"
                   />
-                  <div className="absolute bottom-4 right-4 z-20 bg-black/60 px-3 py-1.5 rounded-full backdrop-blur-sm text-xs font-semibold border border-border text-white">
-                    {language === 'ar' ? `${item.price} ر.س / ${t('eq.day')}` : `${item.price} SAR / ${t('eq.day')}`}
-                  </div>
+                  {item.category && (
+                    <div className="absolute top-3 left-3 z-20">
+                      <span className="px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-black/60 text-white/90 backdrop-blur-md border border-white/10 uppercase tracking-wider">
+                        {item.category}
+                      </span>
+                    </div>
+                  )}
                 </div>
                 
                 <div className="p-6">
-                  <h3 className="text-xl font-bold font-cinematic mb-2 text-foreground group-hover:text-primary transition-colors">
-                    {language === 'ar' ? (item.nameAr || item.name) : item.name}
-                  </h3>
-                  <p className="text-sm text-muted-foreground line-clamp-2">
+                  <div className="flex justify-between items-start gap-3 mb-2.5">
+                    <h3 className="text-xl font-bold font-cinematic text-foreground group-hover:text-primary transition-colors leading-snug">
+                      {language === 'ar' ? (item.nameAr || item.name) : item.name}
+                    </h3>
+                    
+                    {/* Sleek Accent Price Tag */}
+                    <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-primary/10 border border-primary/20 text-primary shrink-0 shadow-xs">
+                      <span className="text-lg font-extrabold font-cinematic leading-none">{item.price}</span>
+                      <SarSymbol className="h-5 w-auto dark:invert shrink-0" />
+                      <span className="text-[11px] font-medium opacity-80 leading-none">/ {t('eq.day')}</span>
+                    </div>
+                  </div>
+
+                  <p className="text-sm text-muted-foreground line-clamp-2 leading-relaxed">
                     {language === 'ar' ? (item.descAr || item.desc) : item.desc}
                   </p>
                 </div>

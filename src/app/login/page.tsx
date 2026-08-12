@@ -75,13 +75,8 @@ export default function Login() {
       const success = await login(email, password)
       if (success) {
         RateLimitMiddleware.recordSuccessfulLogin(email)
-        if (email === 'admin@lumiere.com') {
-          toast.success(t('login.successAdmin'))
-          setTimeout(() => router.push('/admin'), 1000)
-        } else {
-          toast.success(t('login.successUser'))
-          setTimeout(() => router.push('/dashboard'), 1000)
-        }
+        // The authenticated user effect above redirects using the verified role.
+        toast.success(t('login.successUser'))
       } else {
         const lockoutStatus = RateLimitMiddleware.recordFailedLoginAttempt(email)
         if (lockoutStatus.locked) {
@@ -95,12 +90,11 @@ export default function Login() {
         }
       }
     } else {
-      const success = await signup(name, email, password)
-      if (success) {
+      const result = await signup(name, email, password)
+      if (result.success) {
         toast.success(t('login.successSignUp'))
-        setTimeout(() => router.push('/dashboard'), 1000)
       } else {
-        toast.error(t('login.errorUserExists'))
+        toast.error(result.error || t('login.errorUserExists'))
       }
     }
   }

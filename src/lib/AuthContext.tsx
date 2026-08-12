@@ -1,7 +1,7 @@
 'use client'
 
-import React, { createContext, useContext, useState, useEffect } from 'react'
-import { supabase, isSupabaseConfigured } from './supabaseClient'
+import React, { createContext, useContext, useEffect, useState } from 'react'
+import { isSupabaseConfigured, supabase } from './supabaseClient'
 
 export interface User {
   email: string
@@ -12,243 +12,133 @@ export interface User {
 interface AuthContextProps {
   user: User | null
   login: (email: string, password: string) => Promise<boolean>
-  signup: (name: string, email: string, password: string) => Promise<boolean>
+  signup: (name: string, email: string, password: string) => Promise<{ success: boolean; error?: string }>
   loginWithSocial: (provider: 'google' | 'apple') => Promise<void>
-  logout: () => void
+  logout: () => Promise<void>
   loading: boolean
 }
 
 const AuthContext = createContext<AuthContextProps | undefined>(undefined)
+
+function toUser(authUser: { email?: string; app_metadata?: Record<string, unknown>; user_metadata?: Record<string, unknown> }): User {
+  const email = authUser.email || ''
+  // Only app_metadata is suitable for authorization. user_metadata is editable by users.
+  const role = authUser.app_metadata?.role === 'admin' ? 'admin' : 'user'
+  const displayName = authUser.user_metadata?.full_name || authUser.user_metadata?.name
+
+  return {
+    email,
+    name: typeof displayName === 'string' && displayName.trim() ? displayName : email.split('@')[0],
+    role,
+  }
+}
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<User | null>(null)
   const [loading, setLoading] = useState(true)
 
   useEffect(() => {
-    // 0. Check local session synchronously first for instantaneous load
-    checkLocalSession()
-    setLoading(false)
+    if (!isSupabaseConfigured || !supabase) {
+      setLoading(false)
+      return
+    }
 
-    if (isSupabaseConfigured && supabase) {
-      // 1. Get current session from Supabase in background
-      supabase.auth.getSession().then(({ data: { session } }) => {
-        if (session && session.user) {
-          const userEmail = session.user.email || ''
-          const role = userEmail === 'admin@lumiere.com' ? 'admin' : (session.user.user_metadata?.role || 'user')
-          setUser({
-            email: userEmail,
-            name: session.user.user_metadata?.full_name || session.user.user_metadata?.name || userEmail.split('@')[0],
-            role: role
-          })
-        }
-      }).catch((err) => {
-        console.error("Supabase auth session fetch error:", err)
-      })
+    let active = true
+    supabase.auth.getSession().then(({ data: { session } }) => {
+      if (active) setUser(session?.user ? toUser(session.user) : null)
+    }).catch((error) => {
+      console.error('Supabase auth session fetch error:', error)
+      if (active) setUser(null)
+    }).finally(() => {
+      if (active) setLoading(false)
+    })
 
-      // 2. Listen for auth changes
-      const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
-        if (session && session.user) {
-          const userEmail = session.user.email || ''
-          const role = userEmail === 'admin@lumiere.com' ? 'admin' : (session.user.user_metadata?.role || 'user')
-          setUser({
-            email: userEmail,
-            name: session.user.user_metadata?.full_name || session.user.user_metadata?.name || userEmail.split('@')[0],
-            role: role
-          })
-        }
-      })
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
+      setUser(session?.user ? toUser(session.user) : null)
+    })
 
-      return () => {
-        subscription.unsubscribe()
-      }
+    return () => {
+      active = false
+      subscription.unsubscribe()
     }
   }, [])
 
-  const checkLocalSession = () => {
-    if (typeof window !== 'undefined') {
-      const storedUser = localStorage.getItem('lumiere_user')
-      if (storedUser) {
-        try {
-          setUser(JSON.parse(storedUser))
-        } catch (e) {
-          localStorage.removeItem('lumiere_user')
-        }
-      }
-    }
-  }
-
   const login = async (email: string, password: string): Promise<boolean> => {
-    if (isSupabaseConfigured && supabase) {
-      try {
-        const { data, error } = await supabase.auth.signInWithPassword({
-          email,
-          password
-        })
-        if (error) {
-          console.error("Supabase login error:", error.message)
-          return loginLocally(email, password)
-        }
-        if (data.user) {
-          const role = email === 'admin@lumiere.com' ? 'admin' : (data.user.user_metadata?.role || 'user')
-          setUser({
-            email: email,
-            name: data.user.user_metadata?.full_name || data.user.user_metadata?.name || email.split('@')[0],
-            role: role
-          })
-          return true
-        }
-        return false
-      } catch (e) {
-        console.error("Supabase login exception, falling back:", e)
-        return loginLocally(email, password)
-      }
-    } else {
-      return loginLocally(email, password)
-    }
-  }
-
-  const loginLocally = async (email: string, password: string): Promise<boolean> => {
-    if (typeof window === 'undefined') return false
-    // Mock authentication
-    if (email === 'admin@lumiere.com') {
-      const adminUser: User = {
-        email,
-        name: 'Lumière Admin',
-        role: 'admin'
-      }
-      localStorage.setItem('lumiere_user', JSON.stringify(adminUser))
-      setUser(adminUser)
-      return true
-    } else {
-      // General user login
-      const registeredUsers = JSON.parse(localStorage.getItem('lumiere_registered_users') || '[]')
-      const foundUser = registeredUsers.find((u: any) => u.email === email && u.password === password)
-
-      const loggedUser: User = {
-        email,
-        name: foundUser ? foundUser.name : email.split('@')[0],
-        role: 'user'
-      }
-      localStorage.setItem('lumiere_user', JSON.stringify(loggedUser))
-      setUser(loggedUser)
-      return true
-    }
-  }
-
-  const signup = async (name: string, email: string, password: string): Promise<boolean> => {
-    if (isSupabaseConfigured && supabase) {
-      try {
-        const { data, error } = await supabase.auth.signUp({
-          email,
-          password,
-          options: {
-            data: {
-              full_name: name,
-              role: email === 'admin@lumiere.com' ? 'admin' : 'user'
-            }
-          }
-        })
-        if (error) {
-          console.error("Supabase signup error:", error.message)
-          return signupLocally(name, email, password)
-        }
-        if (data.user) {
-          const role = email === 'admin@lumiere.com' ? 'admin' : 'user'
-          setUser({
-            email,
-            name,
-            role
-          })
-          return true
-        }
-        return false
-      } catch (e) {
-        console.error("Supabase signup exception, falling back:", e)
-        return signupLocally(name, email, password)
-      }
-    } else {
-      return signupLocally(name, email, password)
-    }
-  }
-
-  const signupLocally = async (name: string, email: string, password: string): Promise<boolean> => {
-    if (typeof window === 'undefined') return false
-    const registeredUsers = JSON.parse(localStorage.getItem('lumiere_registered_users') || '[]')
-    
-    if (registeredUsers.some((u: any) => u.email === email)) {
+    if (!isSupabaseConfigured || !supabase) return false
+    const { data, error } = await supabase.auth.signInWithPassword({ email, password })
+    if (error || !data.user) {
+      if (error) console.error('Supabase login error:', error.message)
       return false
     }
-
-    registeredUsers.push({ name, email, password })
-    localStorage.setItem('lumiere_registered_users', JSON.stringify(registeredUsers))
-
-    const newUser: User = {
-      email,
-      name,
-      role: email === 'admin@lumiere.com' ? 'admin' : 'user'
-    }
-    localStorage.setItem('lumiere_user', JSON.stringify(newUser))
-    setUser(newUser)
+    setUser(toUser(data.user))
     return true
   }
 
-  const loginWithSocial = async (provider: 'google' | 'apple'): Promise<void> => {
-    if (isSupabaseConfigured && supabase) {
-      try {
-        const { error } = await supabase.auth.signInWithOAuth({
-          provider: provider,
-          options: {
-            redirectTo: typeof window !== 'undefined' ? window.location.origin : ''
-          }
-        })
-        if (error) throw error
-      } catch (e) {
-        console.error("Supabase OAuth error, falling back:", e)
-        loginSocialLocally(provider)
+  const signup = async (name: string, email: string, password: string): Promise<{ success: boolean; error?: string }> => {
+    if (!isSupabaseConfigured || !supabase) {
+      return { success: false, error: 'Authentication is not configured.' }
+    }
+
+    try {
+      const res = await fetch('/api/auth/signup', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name, email, password }),
+      })
+
+      const data = await res.json()
+
+      if (!res.ok || !data.success) {
+        return { success: false, error: data.error || 'Failed to create account.' }
       }
-    } else {
-      loginSocialLocally(provider)
+
+      const loggedIn = await login(email, password)
+      if (!loggedIn) {
+        return { success: true }
+      }
+
+      return { success: true }
+    } catch (err: any) {
+      // Client RPC fallback if fetch fails
+      const { data: rpcRes, error: rpcErr } = await supabase.rpc('register_user_direct', {
+        p_name: name,
+        p_email: email,
+        p_password: password
+      })
+
+      if (!rpcErr && rpcRes) {
+        if (!rpcRes.success) {
+          return { success: false, error: rpcRes.error || 'Registration failed.' }
+        }
+        await login(email, password)
+        return { success: true }
+      }
+
+      return { success: false, error: err?.message || 'Network error during registration.' }
     }
   }
 
-  const loginSocialLocally = (provider: 'google' | 'apple') => {
-    if (typeof window === 'undefined') return
-    const providerName = provider === 'google' ? 'Google User' : 'Apple User'
-    const email = `${provider}_${Math.floor(Math.random() * 1000)}@example.com`
-    const socialUser: User = {
-      email,
-      name: providerName,
-      role: 'user'
+  const loginWithSocial = async (provider: 'google' | 'apple'): Promise<void> => {
+    if (!isSupabaseConfigured || !supabase) {
+      throw new Error('Authentication is not configured')
     }
-    localStorage.setItem('lumiere_user', JSON.stringify(socialUser))
-    setUser(socialUser)
+    const { error } = await supabase.auth.signInWithOAuth({
+      provider,
+      options: { redirectTo: window.location.origin },
+    })
+    if (error) throw error
   }
 
   const logout = async () => {
-    if (isSupabaseConfigured && supabase) {
-      try {
-        await supabase.auth.signOut()
-      } catch (e) {
-        console.error("Supabase signOut error:", e)
-      }
-    }
-    if (typeof window !== 'undefined') {
-      localStorage.removeItem('lumiere_user')
-    }
+    if (supabase) await supabase.auth.signOut()
     setUser(null)
   }
 
-  return (
-    <AuthContext.Provider value={{ user, login, signup, loginWithSocial, logout, loading }}>
-      {children}
-    </AuthContext.Provider>
-  )
+  return <AuthContext.Provider value={{ user, login, signup, loginWithSocial, logout, loading }}>{children}</AuthContext.Provider>
 }
 
 export function useAuth() {
   const context = useContext(AuthContext)
-  if (context === undefined) {
-    throw new Error('useAuth must be used within an AuthProvider')
-  }
+  if (!context) throw new Error('useAuth must be used within an AuthProvider')
   return context
 }

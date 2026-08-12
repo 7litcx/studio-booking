@@ -3,7 +3,6 @@ import { ServiceController } from '../controllers/service.controller'
 import { EquipmentController } from '../controllers/equipment.controller'
 import { BookingController } from '../controllers/booking.controller'
 import { ReviewController } from '../controllers/review.controller'
-import { WhatsAppController } from '../controllers/whatsapp.controller'
 
 export class ApiRouter {
   public studioController: StudioController
@@ -11,7 +10,6 @@ export class ApiRouter {
   public equipmentController: EquipmentController
   public bookingController: BookingController
   public reviewController: ReviewController
-  public whatsAppController: WhatsAppController
 
   constructor() {
     this.studioController = new StudioController()
@@ -19,7 +17,6 @@ export class ApiRouter {
     this.equipmentController = new EquipmentController()
     this.bookingController = new BookingController()
     this.reviewController = new ReviewController()
-    this.whatsAppController = new WhatsAppController()
   }
 }
 

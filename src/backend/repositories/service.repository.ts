@@ -1,5 +1,5 @@
 import { ServiceItem } from '../models/Service'
-import { supabaseServerClient, isSupabaseConfigured } from '../config'
+import { supabase, isSupabaseConfigured } from '@/lib/supabaseClient'
 import { globalCacheService } from '../services/cache.service'
 
 export const DEFAULT_SERVICES: ServiceItem[] = [
@@ -79,9 +79,9 @@ export class ServiceRepository {
 
     let result: ServiceItem[] = DEFAULT_SERVICES
 
-    if (isSupabaseConfigured) {
+    if (isSupabaseConfigured && supabase) {
       try {
-        const { data, error } = await supabaseServerClient.from('services').select('*').order('title', { ascending: true })
+        const { data, error } = await supabase.from('services').select('*').order('title', { ascending: true })
         if (data && !error && data.length > 0) {
           result = data.map((item: any) => ({
             id: String(item.id),
@@ -142,7 +142,7 @@ export class ServiceRepository {
           duration_hours: service.durationHours,
           available_slots: service.availableSlots
         }
-        const { error } = await supabaseServerClient.from('services').upsert(payload)
+        const { error } = await supabase.from('services').upsert(payload)
         if (!error) success = true
       } catch (e) {
         console.error("ServiceRepository.save error:", e)
@@ -164,9 +164,9 @@ export class ServiceRepository {
 
   async delete(id: string): Promise<boolean> {
     let success = false
-    if (isSupabaseConfigured) {
+    if (isSupabaseConfigured && supabase) {
       try {
-        const { error } = await supabaseServerClient.from('services').delete().eq('id', id)
+        const { error } = await supabase.from('services').delete().eq('id', id)
         if (!error) success = true
       } catch (e) {
         console.error("ServiceRepository.delete error:", e)

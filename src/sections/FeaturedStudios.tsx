@@ -221,10 +221,8 @@ export default function FeaturedStudios() {
 
                     {/* Bottom details on hover */}
                     <div className="absolute inset-0 z-20 flex flex-col justify-end p-6 opacity-0 translate-y-4 group-hover:opacity-100 group-hover:translate-y-0 transition-all duration-500 bg-gradient-to-t from-black/90 via-black/40 to-transparent">
-                      <span className="w-full bg-primary hover:bg-primary-velvet text-white rounded-full py-2 text-center text-sm font-semibold transition-colors block">
-                        {t('featured.bookNowPrice')
-                          .replace('${price}', String(studio.price))
-                          .replace('{price}', String(studio.price))}
+                      <span className="w-full bg-primary hover:bg-primary-velvet text-white rounded-full py-2.5 text-center text-sm font-semibold transition-colors block shadow-lg">
+                        {t('nav.bookNow')}
                       </span>
                     </div>
                   </div>
@@ -242,11 +240,6 @@ export default function FeaturedStudios() {
                       <span className="flex items-center gap-1.5">
                         <MapPin className="w-4 h-4" />
                         {location}
-                      </span>
-                      <span className="w-1 h-1 rounded-full bg-border" />
-                      <span className="flex items-center gap-1.5">
-                        <Users className="w-4 h-4" />
-                        {t('featured.capacity').replace('{capacity}', String(studio.capacity || 10))}
                       </span>
                     </div>
                   </div>

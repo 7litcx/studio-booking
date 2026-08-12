@@ -2,6 +2,7 @@ import { Check } from 'lucide-react'
 import { Button } from '../components/ui/button'
 import { motion } from 'framer-motion'
 import { useLanguage } from '../lib/LanguageContext'
+import { SarSymbol } from '../components/SarSymbol'
 
 export default function Pricing() {
   const { t, language } = useLanguage()
@@ -97,10 +98,9 @@ export default function Pricing() {
                   <p className="text-sm text-muted-foreground leading-relaxed">{plan.desc}</p>
                 </div>
                 
-                <div className="flex items-baseline gap-1">
-                  <span className="text-5xl font-bold font-cinematic text-foreground">
-                    {language === 'ar' ? `${plan.price} ر.س` : `${plan.price} SAR`}
-                  </span>
+                <div className="flex items-baseline gap-2">
+                  <span className="text-5xl font-bold font-cinematic text-foreground">{plan.price}</span>
+                  <SarSymbol className="w-10 h-10 text-primary shrink-0 self-center" />
                   <span className="text-muted-foreground text-sm">/ {plan.period}</span>
                 </div>
                 

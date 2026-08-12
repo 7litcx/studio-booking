@@ -1,5 +1,5 @@
 import { Studio } from '../models/Studio'
-import { supabaseServerClient, isSupabaseConfigured } from '../config'
+import { supabase, isSupabaseConfigured } from '@/lib/supabaseClient'
 import { globalCacheService } from '../services/cache.service'
 
 export const DEFAULT_STUDIOS: Studio[] = [
@@ -79,9 +79,9 @@ export class StudioRepository {
 
     let result: Studio[] = DEFAULT_STUDIOS
 
-    if (isSupabaseConfigured) {
+    if (isSupabaseConfigured && supabase) {
       try {
-        const { data, error } = await supabaseServerClient.from('studios').select('*').order('id', { ascending: true })
+        const { data, error } = await supabase.from('studios').select('*').order('id', { ascending: true })
         if (data && !error && data.length > 0) {
           result = data.map((item: any) => ({
             id: String(item.id),
@@ -128,7 +128,7 @@ export class StudioRepository {
 
   async save(studio: Studio): Promise<boolean> {
     let success = false
-    if (isSupabaseConfigured) {
+    if (isSupabaseConfigured && supabase) {
       try {
         const payload = {
           id: studio.id,
@@ -149,7 +149,7 @@ export class StudioRepository {
           location: studio.location,
           location_ar: studio.locationAr
         }
-        const { error } = await supabaseServerClient.from('studios').upsert(payload)
+        const { error } = await supabase.from('studios').upsert(payload)
         if (!error) success = true
       } catch (e) {
         console.error("StudioRepository.save error:", e)
@@ -172,9 +172,9 @@ export class StudioRepository {
 
   async delete(id: string): Promise<boolean> {
     let success = false
-    if (isSupabaseConfigured) {
+    if (isSupabaseConfigured && supabase) {
       try {
-        const { error } = await supabaseServerClient.from('studios').delete().eq('id', id)
+        const { error } = await supabase.from('studios').delete().eq('id', id)
         if (!error) success = true
       } catch (e) {
         console.error("StudioRepository.delete error:", e)

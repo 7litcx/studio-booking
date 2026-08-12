@@ -21,7 +21,6 @@ import { useLanguage } from '../../lib/LanguageContext'
 import { getEquipment, getCachedEquipment, safeSetLocalStorage, createEquipmentBooking, EquipmentItem, getEquipmentBookings, EquipmentBooking } from '../../lib/availability'
 import { supabase, isSupabaseConfigured } from '../../lib/supabaseClient'
 import { useAuth } from '../../lib/AuthContext'
-import { sendWhatsAppInvoice } from '../../lib/whatsapp'
 
 const getTimeSlots = (lang: string) => {
   const slots = []
@@ -315,28 +314,6 @@ export default function BookEquipment() {
         ? (result.startsWith('EQ-') || result.startsWith('EQB-') ? result : `EQ-${result.substring(0, 8).toUpperCase()}`)
         : `EQ-${Math.floor(1000 + Math.random() * 9000)}`
       setConfirmedBookingId(displayId)
-      
-      // Send PDF invoice via WhatsApp to the customer
-      try {
-        sendWhatsAppInvoice({
-          bookingId: displayId,
-          type: 'equipment',
-          name,
-          email,
-          phone,
-          date: startDate,
-          endDate,
-          time: `${startTime} - ${endTime}`,
-          total,
-          title: cart.map(item => language === 'ar' ? (item.nameAr || item.name) : item.name).join(', '),
-          duration: days,
-          discount: couponDiscount,
-          lang: language as 'ar' | 'en'
-        })
-      } catch (err) {
-        console.error("Failed to send WhatsApp invoice for equipment:", err)
-      }
-
       setShowSuccessModal(true)
     } else {
       toast.error(language === 'ar' ? 'حدث خطأ أثناء حجز المعدات' : 'Failed to book equipment')

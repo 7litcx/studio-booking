@@ -6,6 +6,7 @@ import { useRouter } from 'next/navigation'
 import { useLanguage } from '../lib/LanguageContext'
 import { Button } from '../components/ui/button'
 import { getServices, getCachedServices, safeSetLocalStorage, ServiceItem } from '../lib/availability'
+import { SarSymbol } from '../components/SarSymbol'
 
 export default function Services() {
   const { t, language } = useLanguage()
@@ -106,14 +107,14 @@ export default function Services() {
                   </div>
 
                   {/* Price & Action */}
-                  <div className="space-y-5 pt-4 border-t border-border/60">
+                  <div className="space-y-5 pt-4">
                     <div className="flex flex-col items-end rtl:items-end ltr:items-start">
                       <span className="text-xs font-medium text-muted-foreground mb-1">
                         {service.priceLabel}
                       </span>
                       <div className="flex items-baseline gap-1.5 font-bold font-cinematic text-3xl text-foreground">
                         <span>{service.price}</span>
-                        <span className="text-2xl font-bold text-primary">{t('service.currency')}</span>
+                        <SarSymbol className="w-8 h-8 text-primary shrink-0 self-center" />
                       </div>
                     </div>
 
@@ -187,14 +188,14 @@ export default function Services() {
                   </div>
 
                   {/* Price & Action */}
-                  <div className="space-y-5 pt-4 border-t border-border/60">
+                  <div className="space-y-5 pt-4">
                     <div className="flex flex-col items-end rtl:items-end ltr:items-start">
                       <span className="text-xs font-medium text-muted-foreground mb-1">
                         {service.priceLabel}
                       </span>
                       <div className="flex items-baseline gap-1.5 font-bold font-cinematic text-3xl text-foreground">
                         <span>{service.price}</span>
-                        <span className="text-2xl font-bold text-primary">{t('service.currency')}</span>
+                        <SarSymbol className="w-8 h-8 text-primary shrink-0 self-center" />
                       </div>
                     </div>
 

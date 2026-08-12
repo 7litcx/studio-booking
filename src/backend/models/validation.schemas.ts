@@ -10,6 +10,7 @@ export const StudioBookingSchema = z.object({
   start_time: z.string().optional(),
   end_time: z.string().optional(),
   time_slots: z.array(z.string()).optional(),
+  guest_count: z.number().int().positive().optional(),
   customer_name: z.string().min(2, 'Customer name must be at least 2 characters').max(100, 'Customer name too long'),
   customer_email: z.string().email('Invalid email address'),
   total_price: z.number().nonnegative('Total price cannot be negative'),

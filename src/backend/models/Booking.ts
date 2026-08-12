@@ -12,6 +12,7 @@ export interface StudioBooking {
   total_price: number
   status: 'Confirmed' | 'Pending' | 'Cancelled' | 'Completed' | string
   time_slots?: string[]
+  guest_count?: number
   created_at?: string
 }
 
