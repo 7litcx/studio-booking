@@ -87,7 +87,7 @@ export default function Navbar() {
       animate={{ y: 0, opacity: 1 }}
       transition={{ duration: 0.6, ease: [0.22, 1, 0.36, 1] }}
     >
-      <div className={`pointer-events-auto w-full max-w-5xl rounded-full transition-all duration-300 backdrop-blur-2xl backdrop-saturate-150 flex items-center justify-between px-6 py-2.5 shadow-xl border border-white/15 dark:border-white/10 ${
+      <div className={`pointer-events-auto w-full max-w-5xl rounded-full transition-all duration-300 backdrop-blur-2xl backdrop-saturate-150 flex items-center justify-between px-6 py-2.5 shadow-xl ${
         isScrolled 
           ? 'bg-background/40 dark:bg-black/40 shadow-black/20' 
           : 'bg-background/20 dark:bg-black/20 shadow-black/10'
@@ -110,7 +110,7 @@ export default function Navbar() {
         <div className="hidden md:flex items-center gap-2.5">
           <button 
             onClick={toggleTheme} 
-            className="p-2 rounded-full border border-white/15 bg-white/10 dark:bg-white/5 hover:bg-white/20 transition-all text-foreground cursor-pointer"
+            className="p-2 rounded-full bg-white/10 dark:bg-white/5 hover:bg-white/20 transition-all text-foreground cursor-pointer"
             aria-label="Toggle theme"
           >
             {mounted && theme === 'dark' ? <Sun className="w-4 h-4 text-amber-400" /> : <Moon className="w-4 h-4" />}
@@ -118,7 +118,7 @@ export default function Navbar() {
 
           <button 
             onClick={() => setLanguage(language === 'en' ? 'ar' : 'en')}
-            className="p-2 px-3 rounded-full border border-white/15 bg-white/10 dark:bg-white/5 hover:bg-white/20 transition-all text-foreground flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider cursor-pointer"
+            className="p-2 px-3 rounded-full bg-white/10 dark:bg-white/5 hover:bg-white/20 transition-all text-foreground flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider cursor-pointer"
             aria-label="Toggle language"
           >
             <Globe className="w-3.5 h-3.5 text-primary" />
@@ -129,7 +129,7 @@ export default function Navbar() {
             <div className="flex items-center gap-2">
               <Link 
                 href={user.role === 'admin' ? '/admin' : '/dashboard'} 
-                className="text-xs font-semibold hover:text-primary transition-colors px-3 py-1.5 rounded-full border border-white/15 bg-white/10 dark:bg-white/5 text-foreground font-cinematic"
+                className="text-xs font-semibold hover:text-primary transition-colors px-3 py-1.5 rounded-full bg-white/10 dark:bg-white/5 text-foreground font-cinematic"
               >
                 {user.role === 'admin' ? t('login.adminPanel') : t('login.dashboard')}
               </Link>
@@ -143,7 +143,7 @@ export default function Navbar() {
           ) : (
             <Link 
               href="/login" 
-              className="text-xs font-medium hover:text-primary transition-colors px-3.5 py-1.5 rounded-full border border-white/15 bg-white/10 dark:bg-white/5 text-foreground"
+              className="text-xs font-medium hover:text-primary transition-colors px-3.5 py-1.5 rounded-full bg-white/10 dark:bg-white/5 text-foreground"
             >
               {t('nav.signIn')}
             </Link>
@@ -168,7 +168,7 @@ export default function Navbar() {
           <div className="flex items-center gap-2 ms-auto">
             <button 
               onClick={toggleTheme} 
-              className="p-2 rounded-full border border-border/40 bg-background/40 hover:bg-foreground/10 transition-colors text-foreground cursor-pointer"
+              className="p-2 rounded-full bg-background/40 hover:bg-foreground/10 transition-colors text-foreground cursor-pointer"
               aria-label="Toggle theme"
             >
               {mounted && theme === 'dark' ? <Sun className="w-4 h-4 text-amber-400" /> : <Moon className="w-4 h-4" />}
@@ -176,7 +176,7 @@ export default function Navbar() {
 
             <button 
               onClick={() => setLanguage(language === 'en' ? 'ar' : 'en')}
-              className="p-2 px-3 rounded-full border border-border/40 bg-background/40 hover:bg-foreground/10 transition-colors text-foreground flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider cursor-pointer"
+              className="p-2 px-3 rounded-full bg-background/40 hover:bg-foreground/10 transition-colors text-foreground flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider cursor-pointer"
               aria-label="Toggle language"
             >
               <Globe className="w-3.5 h-3.5 text-primary" />
@@ -184,7 +184,7 @@ export default function Navbar() {
             </button>
 
             <button
-              className="text-foreground p-2 rounded-full border border-border/40 bg-background/40 hover:bg-foreground/10 cursor-pointer"
+              className="text-foreground p-2 rounded-full bg-background/40 hover:bg-foreground/10 cursor-pointer"
               onClick={() => setIsMobileMenuOpen(!isMobileMenuOpen)}
               aria-label="Toggle menu"
             >
@@ -200,7 +200,7 @@ export default function Navbar() {
           initial={{ opacity: 0, y: -10, scale: 0.95 }}
           animate={{ opacity: 1, y: 0, scale: 1 }}
           exit={{ opacity: 0, y: -10, scale: 0.95 }}
-          className="pointer-events-auto md:hidden absolute top-16 right-4 left-4 bg-background/95 dark:bg-neutral-900/95 backdrop-blur-2xl border border-white/10 rounded-3xl p-6 flex flex-col gap-4 shadow-2xl z-50 text-right"
+          className="pointer-events-auto md:hidden absolute top-16 right-4 left-4 bg-background/95 dark:bg-neutral-900/95 backdrop-blur-2xl rounded-3xl p-6 flex flex-col gap-4 shadow-2xl z-50 text-right"
         >
           {navItems.map((item) => (
             <Link
