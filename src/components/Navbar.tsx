@@ -157,31 +157,40 @@ export default function Navbar() {
         </div>
 
         {/* Mobile Header Controls */}
-        <div className="flex md:hidden items-center gap-2">
-          <button 
-            onClick={toggleTheme} 
-            className="p-2 rounded-full border border-border/40 bg-background/40 hover:bg-foreground/10 transition-colors text-foreground"
-            aria-label="Toggle theme"
-          >
-            {mounted && theme === 'dark' ? <Sun className="w-4 h-4 text-amber-400" /> : <Moon className="w-4 h-4" />}
-          </button>
+        <div className="flex md:hidden items-center justify-between w-full">
+          <Link href="/#studios" className="md:hidden">
+            <Button className="bg-primary hover:bg-primary-velvet text-white font-medium text-xs rounded-full px-3.5 py-1.5 shadow-md shadow-primary/20">
+              {t('nav.bookNow')}
+            </Button>
+          </Link>
 
-          <button 
-            onClick={() => setLanguage(language === 'en' ? 'ar' : 'en')}
-            className="p-2 px-3 rounded-full border border-border/40 bg-background/40 hover:bg-foreground/10 transition-colors text-foreground flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider"
-            aria-label="Toggle language"
-          >
-            <Globe className="w-3.5 h-3.5 text-primary" />
-            <span className="font-cinematic">{t('nav.langToggle')}</span>
-          </button>
+          {/* Right Controls: Theme, Language, Hamburger Menu */}
+          <div className="flex items-center gap-2 ms-auto">
+            <button 
+              onClick={toggleTheme} 
+              className="p-2 rounded-full border border-border/40 bg-background/40 hover:bg-foreground/10 transition-colors text-foreground cursor-pointer"
+              aria-label="Toggle theme"
+            >
+              {mounted && theme === 'dark' ? <Sun className="w-4 h-4 text-amber-400" /> : <Moon className="w-4 h-4" />}
+            </button>
 
-          <button
-            className="text-foreground p-2 rounded-full border border-border/40 bg-background/40 hover:bg-foreground/10"
-            onClick={() => setIsMobileMenuOpen(!isMobileMenuOpen)}
-            aria-label="Toggle menu"
-          >
-            {isMobileMenuOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
-          </button>
+            <button 
+              onClick={() => setLanguage(language === 'en' ? 'ar' : 'en')}
+              className="p-2 px-3 rounded-full border border-border/40 bg-background/40 hover:bg-foreground/10 transition-colors text-foreground flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider cursor-pointer"
+              aria-label="Toggle language"
+            >
+              <Globe className="w-3.5 h-3.5 text-primary" />
+              <span className="font-cinematic">{t('nav.langToggle')}</span>
+            </button>
+
+            <button
+              className="text-foreground p-2 rounded-full border border-border/40 bg-background/40 hover:bg-foreground/10 cursor-pointer"
+              onClick={() => setIsMobileMenuOpen(!isMobileMenuOpen)}
+              aria-label="Toggle menu"
+            >
+              {isMobileMenuOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
+            </button>
+          </div>
         </div>
       </div>
 
@@ -191,13 +200,13 @@ export default function Navbar() {
           initial={{ opacity: 0, y: -10, scale: 0.95 }}
           animate={{ opacity: 1, y: 0, scale: 1 }}
           exit={{ opacity: 0, y: -10, scale: 0.95 }}
-          className="pointer-events-auto md:hidden absolute top-16 left-4 right-4 bg-background/95 dark:bg-neutral-900/95 backdrop-blur-2xl border border-white/10 rounded-3xl p-6 flex flex-col gap-4 shadow-2xl z-50"
+          className="pointer-events-auto md:hidden absolute top-16 right-4 left-4 bg-background/95 dark:bg-neutral-900/95 backdrop-blur-2xl border border-white/10 rounded-3xl p-6 flex flex-col gap-4 shadow-2xl z-50 text-right"
         >
           {navItems.map((item) => (
             <Link
               key={item.id}
               href={item.id === 'home' ? '/' : `/#${item.id}`}
-              className="text-base font-medium text-foreground/80 hover:text-primary transition-colors py-1"
+              className="text-base font-semibold text-foreground/90 hover:text-primary transition-colors py-1 text-right block"
               onClick={(e) => handleNavClick(e, item.id, true)}
             >
               {item.name}
@@ -206,10 +215,10 @@ export default function Navbar() {
           <div className="h-px w-full bg-border/40 my-1" />
           
           {user ? (
-            <div className="flex flex-col gap-3">
+            <div className="flex flex-col gap-3 text-right">
               <Link 
                 href={user.role === 'admin' ? '/admin' : '/dashboard'} 
-                className="text-base font-semibold hover:text-primary transition-colors font-cinematic" 
+                className="text-base font-semibold hover:text-primary transition-colors font-cinematic text-right block" 
                 onClick={() => setIsMobileMenuOpen(false)}
               >
                 {user.role === 'admin' ? t('login.adminPanel') : t('login.dashboard')}
@@ -219,7 +228,7 @@ export default function Navbar() {
                   logout()
                   setIsMobileMenuOpen(false)
                 }} 
-                className="text-base font-medium text-red-500 hover:text-red-600 transition-colors text-left font-cinematic cursor-pointer"
+                className="text-base font-medium text-red-500 hover:text-red-600 transition-colors text-right font-cinematic cursor-pointer w-full"
               >
                 {t('login.signOut')}
               </button>
@@ -227,14 +236,14 @@ export default function Navbar() {
           ) : (
             <Link 
               href="/login" 
-              className="text-base font-medium hover:text-primary transition-colors" 
+              className="text-base font-medium hover:text-primary transition-colors text-right block" 
               onClick={() => setIsMobileMenuOpen(false)}
             >
               {t('nav.signIn')}
             </Link>
           )}
           <Link href="/#studios" className="w-full mt-2" onClick={() => setIsMobileMenuOpen(false)}>
-            <Button className="bg-primary hover:bg-primary-velvet text-white w-full rounded-full cursor-pointer py-2.5">
+            <Button className="bg-primary hover:bg-primary-velvet text-white w-full rounded-full cursor-pointer py-2.5 font-bold">
               {t('nav.bookNow')}
             </Button>
           </Link>
