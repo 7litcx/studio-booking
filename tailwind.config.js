@@ -27,8 +27,10 @@ export default {
         glass: 'hsl(var(--input))',
       },
       fontFamily: {
-        sans: ['Plus Jakarta Sans', 'sans-serif'],
-        cinematic: ['Manrope', 'sans-serif']
+        sans: ['Thmanyah Sans', 'Plus Jakarta Sans', 'sans-serif'],
+        serif: ['Thmanyah Serif Text', 'serif'],
+        display: ['Thmanyah Serif Display', 'serif'],
+        cinematic: ['Thmanyah Serif Display', 'Thmanyah Sans', 'sans-serif']
       }
     },
   },
