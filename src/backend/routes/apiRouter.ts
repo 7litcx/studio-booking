@@ -1,8 +1,8 @@
-import { StudioController } from '../controllers/studio.controller'
-import { ServiceController } from '../controllers/service.controller'
-import { EquipmentController } from '../controllers/equipment.controller'
-import { BookingController } from '../controllers/booking.controller'
-import { ReviewController } from '../controllers/review.controller'
+import { StudioController } from '../controllers/studio.controller.ts'
+import { ServiceController } from '../controllers/service.controller.ts'
+import { EquipmentController } from '../controllers/equipment.controller.ts'
+import { BookingController } from '../controllers/booking.controller.ts'
+import { ReviewController } from '../controllers/review.controller.ts'
 
 export class ApiRouter {
   public studioController: StudioController

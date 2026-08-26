@@ -1,56 +1,298 @@
-import test, { describe, it } from 'node:test'
-import assert from 'node:assert'
+import { describe, it } from 'node:test'
+import assert from 'node:assert/strict'
 
-function checkSlotOverlap(
-  start1: string, end1: string,
-  start2: string, end2: string
+// Pure mathematical & domain helper functions for studio booking logic
+export function checkSlotOverlap(
+  start1: string,
+  end1: string,
+  start2: string,
+  end2: string
 ): boolean {
-  return (start1 < end2) && (end1 > start2)
+  return start1 < end2 && end1 > start2
 }
 
-function calculateRentalDays(startDate: string, endDate: string): number {
+export function calculateEquipmentRentalDays(startDate: string, endDate: string): number {
   const start = new Date(`${startDate}T00:00:00Z`)
   const end = new Date(`${endDate}T00:00:00Z`)
   const diffTime = end.getTime() - start.getTime()
   return Math.max(1, Math.floor(diffTime / (1000 * 60 * 60 * 24)) + 1)
 }
 
-function applyCouponDiscount(subtotal: number, discountValue: number, type: 'percentage' | 'fixed'): number {
+export function applyCouponDiscount(
+  subtotal: number,
+  discountValue: number,
+  type: 'percentage' | 'fixed'
+): number {
   if (type === 'percentage') {
-    const discounted = subtotal * (1 - discountValue / 100)
+    const clampedDiscount = Math.min(100, Math.max(0, discountValue))
+    const discounted = subtotal * (1 - clampedDiscount / 100)
     return Math.max(0, Math.round(discounted))
   }
   return Math.max(0, subtotal - discountValue)
 }
 
-describe('Studio Booking Conflict & Pricing Unit Tests', () => {
-  it('correctly detects overlapping time slots', () => {
-    // 10:00 - 12:00 vs 11:00 - 13:00 -> OVERLAP
-    assert.strictEqual(checkSlotOverlap('10:00', '12:00', '11:00', '13:00'), true)
+export function calculateBookingCost(params: {
+  type: 'studio' | 'equipment' | 'service'
+  studioPricePerHour?: number
+  startTime?: string
+  endTime?: string
+  equipmentPrices?: number[]
+  rentalDays?: number
+  servicePrice?: number
+  coupon?: { discount: number; type: 'percentage' | 'fixed' }
+}): number {
+  let subtotal = 0
 
-    // 10:00 - 12:00 vs 12:00 - 14:00 -> NO OVERLAP (back to back)
-    assert.strictEqual(checkSlotOverlap('10:00', '12:00', '12:00', '14:00'), false)
+  if (params.type === 'studio') {
+    const [sH, sM] = (params.startTime || '00:00').split(':').map(Number)
+    const [eH, eM] = (params.endTime || '00:00').split(':').map(Number)
+    const durationHours = Math.max(0.5, (eH * 60 + eM - (sH * 60 + sM)) / 60)
+    subtotal = durationHours * (params.studioPricePerHour || 0)
 
-    // 14:00 - 16:00 vs 09:00 - 11:00 -> NO OVERLAP
-    assert.strictEqual(checkSlotOverlap('14:00', '16:00', '09:00', '11:00'), false)
+    if (params.equipmentPrices && params.equipmentPrices.length > 0) {
+      const equipSum = params.equipmentPrices.reduce((acc, p) => acc + p, 0)
+      subtotal += equipSum
+    }
+  } else if (params.type === 'equipment') {
+    const days = params.rentalDays || 1
+    const equipSum = (params.equipmentPrices || []).reduce((acc, p) => acc + p, 0)
+    subtotal = equipSum * days
+  } else if (params.type === 'service') {
+    subtotal = params.servicePrice || 0
+  }
+
+  if (params.coupon) {
+    return applyCouponDiscount(subtotal, params.coupon.discount, params.coupon.type)
+  }
+
+  return subtotal
+}
+
+export function isSlotBooked(
+  existingBookings: Array<{
+    start_time?: string
+    end_time?: string
+    status?: string
+  }>,
+  reqStart: string,
+  reqEnd: string
+): boolean {
+  return existingBookings.some((b) => {
+    if (b.status === 'Cancelled') return false
+    if (!b.start_time || !b.end_time) return false
+    return checkSlotOverlap(b.start_time, b.end_time, reqStart, reqEnd)
+  })
+}
+
+export function formatDate(d: Date): string {
+  const year = d.getFullYear()
+  const month = String(d.getMonth() + 1).padStart(2, '0')
+  const day = String(d.getDate()).padStart(2, '0')
+  return `${year}-${month}-${day}`
+}
+
+describe('Availability & Pricing Domain Logic Unit Tests', () => {
+  describe('1. Time Slot Overlap Invariant Tests (Tier 1 & Tier 2)', () => {
+    it('detects standard partial overlap (start inside)', () => {
+      // 10:00-12:00 vs 11:00-13:00 -> Overlap
+      assert.strictEqual(checkSlotOverlap('10:00', '12:00', '11:00', '13:00'), true)
+    })
+
+    it('detects standard partial overlap (end inside)', () => {
+      // 11:00-13:00 vs 10:00-12:00 -> Overlap
+      assert.strictEqual(checkSlotOverlap('11:00', '13:00', '10:00', '12:00'), true)
+    })
+
+    it('confirms back-to-back adjacent slots do NOT overlap (immediate next)', () => {
+      // 10:00-12:00 and 12:00-14:00 touch at 12:00 -> No overlap
+      assert.strictEqual(checkSlotOverlap('10:00', '12:00', '12:00', '14:00'), false)
+    })
+
+    it('confirms back-to-back adjacent slots do NOT overlap (immediate prior)', () => {
+      // 12:00-14:00 and 10:00-12:00 touch at 12:00 -> No overlap
+      assert.strictEqual(checkSlotOverlap('12:00', '14:00', '10:00', '12:00'), false)
+    })
+
+    it('detects enclosing interval collision (outer encloses inner)', () => {
+      // Existing: 11:00-13:00, Req: 09:00-15:00 -> Overlap
+      assert.strictEqual(checkSlotOverlap('11:00', '13:00', '09:00', '15:00'), true)
+    })
+
+    it('detects enclosed interval collision (inner inside outer)', () => {
+      // Existing: 09:00-15:00, Req: 11:00-13:00 -> Overlap
+      assert.strictEqual(checkSlotOverlap('09:00', '15:00', '11:00', '13:00'), true)
+    })
+
+    it('detects exact identical time slot collision', () => {
+      // 10:00-12:00 vs 10:00-12:00 -> Overlap
+      assert.strictEqual(checkSlotOverlap('10:00', '12:00', '10:00', '12:00'), true)
+    })
+
+    it('detects 1-minute overlap boundary at slot end', () => {
+      // 10:00-12:00 vs 11:59-13:00 -> Overlap
+      assert.strictEqual(checkSlotOverlap('10:00', '12:00', '11:59', '13:00'), true)
+    })
+
+    it('detects 1-minute overlap boundary at slot start', () => {
+      // 10:00-12:00 vs 09:00-10:01 -> Overlap
+      assert.strictEqual(checkSlotOverlap('10:00', '12:00', '09:00', '10:01'), true)
+    })
+
+    it('confirms disjoint separated slots do NOT overlap', () => {
+      // 08:00-10:00 vs 14:00-16:00 -> No overlap
+      assert.strictEqual(checkSlotOverlap('08:00', '10:00', '14:00', '16:00'), false)
+    })
   })
 
-  it('calculates equipment rental days correctly', () => {
-    // Single day rental
-    assert.strictEqual(calculateRentalDays('2026-08-01', '2026-08-01'), 1)
+  describe('2. Equipment Rental Duration Calculation (Tier 1 & Tier 2)', () => {
+    it('calculates single day rental as 1 day', () => {
+      assert.strictEqual(calculateEquipmentRentalDays('2026-09-01', '2026-09-01'), 1)
+    })
 
-    // 3-day rental (Aug 1 to Aug 3 inclusive)
-    assert.strictEqual(calculateRentalDays('2026-08-01', '2026-08-03'), 3)
+    it('calculates multi-day rental correctly (inclusive dates)', () => {
+      // Sep 1, Sep 2, Sep 3 = 3 days
+      assert.strictEqual(calculateEquipmentRentalDays('2026-09-01', '2026-09-03'), 3)
+      // Sep 1 to Sep 7 = 7 days
+      assert.strictEqual(calculateEquipmentRentalDays('2026-09-01', '2026-09-07'), 7)
+    })
+
+    it('calculates duration spanning across month boundary', () => {
+      // Aug 30, Aug 31, Sep 1, Sep 2 = 4 days
+      assert.strictEqual(calculateEquipmentRentalDays('2026-08-30', '2026-09-02'), 4)
+    })
+
+    it('calculates duration spanning across leap year and year boundary', () => {
+      // Dec 30, Dec 31, Jan 1, Jan 2 = 4 days
+      assert.strictEqual(calculateEquipmentRentalDays('2026-12-30', '2027-01-02'), 4)
+    })
+
+    it('safely handles inverted date input by defaulting to minimum 1 day', () => {
+      assert.strictEqual(calculateEquipmentRentalDays('2026-09-10', '2026-09-05'), 1)
+    })
   })
 
-  it('applies percentage and fixed coupons accurately', () => {
-    // 20% off 500 SAR = 400 SAR
-    assert.strictEqual(applyCouponDiscount(500, 20, 'percentage'), 400)
+  describe('3. Coupon Discount Calculation Engine (Tier 1, Tier 2 & Tier 3)', () => {
+    it('applies standard percentage coupon correctly', () => {
+      // 20% off 500 SAR = 400 SAR
+      assert.strictEqual(applyCouponDiscount(500, 20, 'percentage'), 400)
+      // 10% off 1300 SAR = 1170 SAR
+      assert.strictEqual(applyCouponDiscount(1300, 10, 'percentage'), 1170)
+    })
 
-    // 50 SAR off 300 SAR = 250 SAR
-    assert.strictEqual(applyCouponDiscount(300, 50, 'fixed'), 250)
+    it('applies standard fixed amount coupon correctly', () => {
+      // 50 SAR off 300 SAR = 250 SAR
+      assert.strictEqual(applyCouponDiscount(300, 50, 'fixed'), 250)
+      // 150 SAR off 500 SAR = 350 SAR
+      assert.strictEqual(applyCouponDiscount(500, 150, 'fixed'), 350)
+    })
 
-    // Discount larger than subtotal caps at 0 SAR
-    assert.strictEqual(applyCouponDiscount(100, 150, 'fixed'), 0)
+    it('applies 100% discount resulting in 0 SAR total', () => {
+      assert.strictEqual(applyCouponDiscount(750, 100, 'percentage'), 0)
+    })
+
+    it('clamps fixed discount to 0 SAR when discount exceeds subtotal', () => {
+      // 250 SAR off 100 SAR -> 0 SAR, never negative
+      assert.strictEqual(applyCouponDiscount(100, 250, 'fixed'), 0)
+    })
+
+    it('clamps percentage discount above 100% to 100% (0 SAR)', () => {
+      assert.strictEqual(applyCouponDiscount(500, 120, 'percentage'), 0)
+    })
+
+    it('handles 0% and 0 SAR discount without altering total', () => {
+      assert.strictEqual(applyCouponDiscount(450, 0, 'percentage'), 450)
+      assert.strictEqual(applyCouponDiscount(450, 0, 'fixed'), 450)
+    })
+
+    it('properly rounds fractional cents with percentage discounts', () => {
+      // 15% off 99 SAR = 84.15 SAR -> rounded to 84 SAR
+      assert.strictEqual(applyCouponDiscount(99, 15, 'percentage'), 84)
+    })
+  })
+
+  describe('4. Complete Booking Cost Calculation (Tier 3)', () => {
+    it('calculates studio booking cost for 4 hours with 150 SAR/hr', () => {
+      const cost = calculateBookingCost({
+        type: 'studio',
+        studioPricePerHour: 150,
+        startTime: '10:00',
+        endTime: '14:00',
+      })
+      assert.strictEqual(cost, 600)
+    })
+
+    it('calculates studio booking with equipment addons and coupon discount', () => {
+      // Studio: 4 hrs @ 150 = 600 SAR
+      // Equipment Addons: 350 + 180 = 530 SAR
+      // Subtotal = 1130 SAR
+      // Coupon: 10% off -> 1130 * 0.9 = 1017 SAR
+      const cost = calculateBookingCost({
+        type: 'studio',
+        studioPricePerHour: 150,
+        startTime: '10:00',
+        endTime: '14:00',
+        equipmentPrices: [350, 180],
+        coupon: { discount: 10, type: 'percentage' },
+      })
+      assert.strictEqual(cost, 1017)
+    })
+
+    it('calculates multi-day equipment booking with fixed coupon', () => {
+      // Items: 350 + 180 = 530 SAR/day
+      // Days: 3 days -> 1590 SAR
+      // Coupon: 90 SAR fixed off -> 1500 SAR
+      const cost = calculateBookingCost({
+        type: 'equipment',
+        equipmentPrices: [350, 180],
+        rentalDays: 3,
+        coupon: { discount: 90, type: 'fixed' },
+      })
+      assert.strictEqual(cost, 1500)
+    })
+
+    it('calculates service booking cost with percentage coupon', () => {
+      // Service: 400 SAR
+      // Coupon: 25% off -> 300 SAR
+      const cost = calculateBookingCost({
+        type: 'service',
+        servicePrice: 400,
+        coupon: { discount: 25, type: 'percentage' },
+      })
+      assert.strictEqual(cost, 300)
+    })
+  })
+
+  describe('5. isSlotBooked Filter & Cancellation Exclusion (Tier 1 & Tier 3)', () => {
+    const existingBookings = [
+      { start_time: '09:00', end_time: '11:00', status: 'Confirmed' },
+      { start_time: '11:00', end_time: '13:00', status: 'Cancelled' }, // Cancelled booking
+      { start_time: '14:00', end_time: '16:00', status: 'Pending' },
+    ]
+
+    it('detects booked slot for overlapping confirmed booking', () => {
+      assert.strictEqual(isSlotBooked(existingBookings, '10:00', '12:00'), true)
+    })
+
+    it('allows booking in time slot of a CANCELLED booking', () => {
+      // 11:00-13:00 was cancelled, so requested 11:00-13:00 should NOT be booked
+      assert.strictEqual(isSlotBooked(existingBookings, '11:00', '13:00'), false)
+    })
+
+    it('allows booking in completely vacant time slot', () => {
+      // 16:00-18:00 is vacant
+      assert.strictEqual(isSlotBooked(existingBookings, '16:00', '18:00'), false)
+    })
+  })
+
+  describe('6. Date Formatting Utility (Tier 1)', () => {
+    it('formats date correctly with zero padding', () => {
+      const date = new Date(2026, 8, 5) // Note: Month is 0-indexed, 8 = September
+      assert.strictEqual(formatDate(date), '2026-09-05')
+    })
+
+    it('formats double-digit month and day correctly', () => {
+      const date = new Date(2026, 11, 25) // December 25
+      assert.strictEqual(formatDate(date), '2026-12-25')
+    })
   })
 })

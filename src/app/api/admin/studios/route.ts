@@ -22,6 +22,13 @@ const studioSchema = z.object({
   equipmentAr: z.array(z.string()).optional(),
   location: z.string().optional(),
   locationAr: z.string().optional(),
+  maintenance_periods: z.array(
+    z.object({
+      start_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+      end_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+      reason: z.string().optional(),
+    })
+  ).optional(),
 })
 
 function toDbRow(studio: z.infer<typeof studioSchema>) {
@@ -43,6 +50,7 @@ function toDbRow(studio: z.infer<typeof studioSchema>) {
     equipment_ar: studio.equipmentAr ?? [],
     location: studio.location ?? '',
     location_ar: studio.locationAr ?? '',
+    maintenance_periods: studio.maintenance_periods ?? [],
   }
 }
 

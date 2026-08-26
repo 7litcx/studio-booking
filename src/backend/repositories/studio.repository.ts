@@ -1,6 +1,6 @@
-import { Studio } from '../models/Studio'
-import { supabase, isSupabaseConfigured } from '@/lib/supabaseClient'
-import { globalCacheService } from '../services/cache.service'
+import type { Studio } from '../models/Studio.ts'
+import { supabase, isSupabaseConfigured } from '../../lib/supabaseClient.ts'
+import { globalCacheService } from '../services/cache.service.ts'
 
 export const DEFAULT_STUDIOS: Studio[] = [
   {
@@ -23,7 +23,8 @@ export const DEFAULT_STUDIOS: Studio[] = [
     equipment: ["3x Profoto D2 1000Ws Strobes", "V-Flats & Reflector Panels"],
     equipmentAr: ["3 أجهزة فلاش Profoto D2 1000Ws", "ألواح عاكسة V-Flats"],
     location: "Downtown",
-    locationAr: "وسط البلد"
+    locationAr: "وسط البلد",
+    maintenance_periods: []
   },
   {
     id: "2",
@@ -44,7 +45,8 @@ export const DEFAULT_STUDIOS: Studio[] = [
     equipment: ["ARRI Alexa Mini LF Cinema Package", "Full Nanlite Forza LED Light Kit"],
     equipmentAr: ["كاميرا ARRI Alexa Mini LF السينمائية", "طقم إضاءات Nanlite Forza كامل"],
     location: "Media District",
-    locationAr: "حي الإعلام"
+    locationAr: "حي الإعلام",
+    maintenance_periods: []
   },
   {
     id: "3",
@@ -65,7 +67,8 @@ export const DEFAULT_STUDIOS: Studio[] = [
     equipment: ["4x Shure SM7B Microphones", "Rodecaster Pro II Audio Console"],
     equipmentAr: ["4 ميكروفونات Shure SM7B", "مكسر صوت Rodecaster Pro II"],
     location: "Business Bay",
-    locationAr: "خليج الأعمال"
+    locationAr: "خليج الأعمال",
+    maintenance_periods: []
   }
 ]
 
@@ -83,7 +86,7 @@ export class StudioRepository {
       try {
         const { data, error } = await supabase.from('studios').select('*').order('id', { ascending: true })
         if (data && !error && data.length > 0) {
-          result = data.map((item: any) => ({
+          result = data.map((item: Record<string, any>) => ({
             id: String(item.id),
             name: item.name,
             nameAr: item.name_ar || item.name,
@@ -100,7 +103,8 @@ export class StudioRepository {
             equipment: item.equipment || [],
             equipmentAr: item.equipment_ar || [],
             location: item.location || '',
-            locationAr: item.location_ar || ''
+            locationAr: item.location_ar || '',
+            maintenance_periods: item.maintenance_periods || []
           }))
         }
       } catch (e) {
@@ -109,14 +113,14 @@ export class StudioRepository {
     } else if (typeof window !== 'undefined') {
       const stored = localStorage.getItem("dynamic_studios")
       if (stored) {
-        try { result = JSON.parse(stored) } catch(e) {}
+        try { result = JSON.parse(stored) } catch {}
       }
     }
 
     // Cache the result for 10 minutes
     await globalCacheService.set('studios_list', result, 600)
     if (typeof window !== 'undefined') {
-      try { localStorage.setItem('cached_studios', JSON.stringify(result)) } catch(e) {}
+      try { localStorage.setItem('cached_studios', JSON.stringify(result)) } catch {}
     }
     return result
   }
@@ -147,7 +151,8 @@ export class StudioRepository {
           equipment: studio.equipment,
           equipment_ar: studio.equipmentAr,
           location: studio.location,
-          location_ar: studio.locationAr
+          location_ar: studio.locationAr,
+          maintenance_periods: studio.maintenance_periods || []
         }
         const { error } = await supabase.from('studios').upsert(payload)
         if (!error) success = true

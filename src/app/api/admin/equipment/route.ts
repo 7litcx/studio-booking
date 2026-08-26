@@ -15,6 +15,8 @@ const equipmentSchema = z.object({
   price: z.number().nonnegative(),
   image: z.string().min(1),
   status: z.string().optional(),
+  quantity: z.number().int().nonnegative().optional(),
+  available_quantity: z.number().int().nonnegative().optional(),
 })
 
 function toDbRow(item: z.infer<typeof equipmentSchema>) {
@@ -30,6 +32,8 @@ function toDbRow(item: z.infer<typeof equipmentSchema>) {
     rate_per_session: item.price,
     image: item.image,
     status: item.status ?? 'Available',
+    quantity: item.quantity ?? 1,
+    available_quantity: item.available_quantity ?? item.quantity ?? 1,
   }
 }
 

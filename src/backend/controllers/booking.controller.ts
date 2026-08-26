@@ -1,7 +1,7 @@
-import { BookingService } from '../services/booking.service'
-import { StudioBooking, ServiceBooking, EquipmentBooking } from '../models/Booking'
-import { ValidationMiddleware } from '../middlewares/validation.middleware'
-import { RateLimitMiddleware } from '../middlewares/rateLimit.middleware'
+import { BookingService } from '../services/booking.service.ts'
+import type { StudioBooking, ServiceBooking, EquipmentBooking } from '../models/Booking.ts'
+import { ValidationMiddleware } from '../middlewares/validation.middleware.ts'
+import { RateLimitMiddleware } from '../middlewares/rateLimit.middleware.ts'
 
 export class BookingController {
   private service: BookingService
@@ -31,7 +31,13 @@ export class BookingController {
         return { success: false, message: validation.error || 'Invalid booking data' }
       }
 
-      // 3. Date, Time & Operating Hours Validation
+      // 3. Guest Count Validation
+      const guestCount = booking.guest_count !== undefined ? booking.guest_count : 1
+      if (guestCount <= 0) {
+        return { success: false, message: 'Guest count must be greater than zero' }
+      }
+
+      // 4. Date, Time & Operating Hours Validation
       const todayStr = new Date().toISOString().split('T')[0]
       if (booking.booking_date < todayStr) {
         return { success: false, message: 'Booking date cannot be in the past' }
@@ -51,19 +57,8 @@ export class BookingController {
         }
       }
 
-      // 4. Availability Check
-      const isAvailable = await this.service.checkStudioAvailability(
-        booking.studio_id,
-        booking.booking_date,
-        booking.start_time || '',
-        booking.end_time || ''
-      )
-      if (!isAvailable) {
-        return { success: false, message: 'Studio is not available for the selected time slot' }
-      }
-
-      // 5. Create Booking
-      const result = await this.service.createStudioBooking(booking)
+      // 5. Create Booking (validates capacity, maintenance, availability)
+      const result = await this.service.createStudioBooking({ ...booking, guest_count: guestCount })
       if (result) {
         const bookingId = typeof result === 'string' ? result : undefined
         return { success: true, id: bookingId, message: 'Booking created successfully' }

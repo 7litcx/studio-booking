@@ -1,5 +1,5 @@
-import { EquipmentService } from '../services/equipment.service'
-import { EquipmentItem } from '../models/Equipment'
+import { EquipmentService } from '../services/equipment.service.ts'
+import type { EquipmentItem } from '../models/Equipment.ts'
 
 export class EquipmentController {
   private service: EquipmentService

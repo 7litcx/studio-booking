@@ -1,5 +1,5 @@
-import { ServiceRepository } from '../repositories/service.repository'
-import { ServiceItem } from '../models/Service'
+import { ServiceRepository } from '../repositories/service.repository.ts'
+import type { ServiceItem } from '../models/Service.ts'
 
 export class ServiceService {
   private repo: ServiceRepository

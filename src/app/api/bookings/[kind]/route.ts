@@ -79,11 +79,24 @@ export async function POST(request: Request, { params }: { params: Promise<{ kin
       return NextResponse.json({ error: 'Booking time must be within operating hours (09:00 to 23:00).' }, { status: 400 })
     }
 
-    const { data: studio } = await supabaseAdmin.from('studios').select('id,name,name_ar,price,capacity').eq('id', booking.studio_id).single()
+    const { data: studio } = await supabaseAdmin.from('studios').select('id,name,name_ar,price,capacity,maintenance_periods').eq('id', booking.studio_id).single()
     if (!studio) return NextResponse.json({ error: 'Studio not found.' }, { status: 404 })
 
-    if (booking.guest_count && studio.capacity && booking.guest_count > studio.capacity) {
-      return NextResponse.json({ error: `Guest count (${booking.guest_count}) exceeds studio capacity of ${studio.capacity}.` }, { status: 400 })
+    const guestCount = booking.guest_count || 1
+    if (guestCount <= 0) {
+      return NextResponse.json({ error: 'Guest count must be at least 1.' }, { status: 400 })
+    }
+    if (studio.capacity && guestCount > studio.capacity) {
+      return NextResponse.json({ error: `Guest count (${guestCount}) exceeds studio capacity of ${studio.capacity}.` }, { status: 400 })
+    }
+
+    if (studio.maintenance_periods && Array.isArray(studio.maintenance_periods)) {
+      const inMaintenance = studio.maintenance_periods.some((m: { start_date: string; end_date: string }) =>
+        booking.booking_date >= m.start_date && booking.booking_date <= m.end_date
+      )
+      if (inMaintenance) {
+        return NextResponse.json({ error: 'Studio is under scheduled maintenance.' }, { status: 409 })
+      }
     }
 
     const { data: conflict } = await supabaseAdmin.from('bookings').select('id').eq('studio_id', booking.studio_id).eq('booking_date', booking.booking_date).neq('status', 'Cancelled').lt('start_time', booking.end_time).gt('end_time', booking.start_time).limit(1)
@@ -102,7 +115,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ kin
       booking_date: booking.booking_date,
       start_time: booking.start_time,
       end_time: booking.end_time,
-      guest_count: booking.guest_count || 1,
+      guest_count: guestCount,
       time_slots: slots,
       customer_name: booking.customer_name,
       customer_email: user.email, 
@@ -136,8 +149,27 @@ export async function POST(request: Request, { params }: { params: Promise<{ kin
     const parsed = equipmentSchema.safeParse(body)
     if (!parsed.success) return NextResponse.json({ error: 'Invalid equipment booking.' }, { status: 400 })
     const booking = parsed.data
-    const { data: equipment } = await supabaseAdmin.from('equipment').select('id,name,name_ar,price,status').in('id', booking.equipment_ids).eq('status', 'Available')
+
+    if (booking.end_date < booking.booking_date) {
+      return NextResponse.json({ error: 'End date must be on or after booking date.' }, { status: 400 })
+    }
+
+    const { data: equipment } = await supabaseAdmin.from('equipment').select('id,name,name_ar,price,status').in('id', booking.equipment_ids).neq('status', 'Maintenance')
     if (!equipment || equipment.length !== booking.equipment_ids.length) return NextResponse.json({ error: 'One or more items are unavailable.' }, { status: 409 })
+
+    const { data: activeBookings } = await supabaseAdmin
+      .from('booking_equipment')
+      .select('equipment_ids')
+      .neq('status', 'Cancelled')
+      .lte('booking_date', booking.end_date)
+      .gte('end_date', booking.booking_date)
+
+    const bookedIds = new Set(activeBookings?.flatMap((b: { equipment_ids?: string[] }) => b.equipment_ids || []) || [])
+    const hasConflict = booking.equipment_ids.some((id: string) => bookedIds.has(id))
+    if (hasConflict) {
+      return NextResponse.json({ error: 'One or more items are unavailable.' }, { status: 409 })
+    }
+
     const days = rentalDays(booking.booking_date, booking.end_date)
     const total = equipment.reduce((sum, item) => sum + Number(item.price), 0) * days
     const { data, error } = await supabaseAdmin.from('booking_equipment').insert({ ...booking, equipment_names: equipment.map((item) => item.name), equipment_names_ar: equipment.map((item) => item.name_ar), customer_email: user.email, total_price: total, status: 'Pending', user_id: user.id, invoice_token: crypto.randomUUID() }).select('id').single()

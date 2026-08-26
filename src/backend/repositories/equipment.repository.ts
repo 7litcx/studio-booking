@@ -1,6 +1,6 @@
-import { EquipmentItem } from '../models/Equipment'
-import { supabase, isSupabaseConfigured } from '@/lib/supabaseClient'
-import { globalCacheService } from '../services/cache.service'
+import type { EquipmentItem } from '../models/Equipment.ts'
+import { supabase, isSupabaseConfigured } from '../../lib/supabaseClient.ts'
+import { globalCacheService } from '../services/cache.service.ts'
 
 export const DEFAULT_EQUIPMENT: EquipmentItem[] = [
   {
@@ -13,7 +13,9 @@ export const DEFAULT_EQUIPMENT: EquipmentItem[] = [
     descAr: "كاميرا سينمائية فئة أولى بحساس multi-format 8K للإنتاج السينمائي الاحترافي.",
     price: 350,
     image: "https://images.unsplash.com/photo-1516035069371-29a1b244cc32?q=80&w=600&auto=format&fit=crop",
-    status: "Available"
+    status: "Available",
+    quantity: 2,
+    available_quantity: 2
   },
   {
     id: "e80a0a02-0000-0000-0000-000000000102",
@@ -25,7 +27,9 @@ export const DEFAULT_EQUIPMENT: EquipmentItem[] = [
     descAr: "وحدة إضاءة LED نقطية فائقة القوة تحاكي ضوء النهار الطبيعي.",
     price: 180,
     image: "https://images.unsplash.com/photo-1520390138845-fd2d229dd553?q=80&w=600&auto=format&fit=crop",
-    status: "Available"
+    status: "Available",
+    quantity: 3,
+    available_quantity: 3
   }
 ]
 
@@ -42,8 +46,8 @@ export class EquipmentRepository {
       try {
         const { data, error } = await supabase.from('equipment').select('*').order('name', { ascending: true })
         if (data && !error && data.length > 0) {
-          result = data.map((item: any) => ({
-            id: item.id,
+          result = data.map((item: Record<string, any>) => ({
+            id: String(item.id),
             name: item.name,
             nameAr: item.name_ar || item.nameAr || item.name,
             category: item.category,
@@ -52,7 +56,9 @@ export class EquipmentRepository {
             descAr: item.desc_ar || item.descAr || item.description_ar || '',
             price: Number(item.rate_per_session || item.price || 0),
             image: item.image || item.image_url || '',
-            status: item.status || 'Available'
+            status: item.status || 'Available',
+            quantity: item.quantity !== undefined ? Number(item.quantity) : 1,
+            available_quantity: item.available_quantity !== undefined ? Number(item.available_quantity) : Number(item.quantity ?? 1)
           }))
         }
       } catch (e) {
@@ -61,20 +67,20 @@ export class EquipmentRepository {
     } else if (typeof window !== 'undefined') {
       const stored = localStorage.getItem("dynamic_equipment")
       if (stored) {
-        try { result = JSON.parse(stored) } catch(e) {}
+        try { result = JSON.parse(stored) } catch {}
       }
     }
 
     await globalCacheService.set('equipment_list', result, 600)
     if (typeof window !== 'undefined') {
-      try { localStorage.setItem('cached_equipment', JSON.stringify(result)) } catch(e) {}
+      try { localStorage.setItem('cached_equipment', JSON.stringify(result)) } catch {}
     }
     return result
   }
 
   async save(item: EquipmentItem): Promise<boolean> {
     let success = false
-    if (isSupabaseConfigured) {
+    if (isSupabaseConfigured && supabase) {
       try {
         const payload = {
           id: item.id,
@@ -87,7 +93,9 @@ export class EquipmentRepository {
           price: item.price,
           rate_per_session: item.price,
           image_url: item.image,
-          status: item.status
+          status: item.status,
+          quantity: item.quantity ?? 1,
+          available_quantity: item.available_quantity ?? item.quantity ?? 1
         }
         const { error } = await supabase.from('equipment').upsert(payload)
         if (!error) success = true

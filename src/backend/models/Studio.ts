@@ -1,3 +1,9 @@
+export interface MaintenancePeriod {
+  start_date: string
+  end_date: string
+  reason?: string
+}
+
 export interface Studio {
   id: string
   name: string
@@ -16,4 +22,6 @@ export interface Studio {
   equipmentAr: string[]
   location?: string
   locationAr?: string
+  maintenance_periods?: MaintenancePeriod[]
 }
+

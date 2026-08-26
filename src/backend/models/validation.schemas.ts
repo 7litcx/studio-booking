@@ -61,10 +61,22 @@ export const ReviewSchema = z.object({
 
 // 6. Coupon Validation Schema
 export const CouponSchema = z.object({
-  code: z.string().min(2, 'Coupon code required').max(20, 'Code max 20 chars').transform(val => val.toUpperCase().trim()),
-  discount: z.number().min(1, 'Discount must be at least 1%').max(100, 'Discount max 100%'),
+  id: z.string().optional(),
+  code: z.string().min(2, 'Coupon code required').max(50, 'Code max 50 chars').transform(val => val.toUpperCase().trim()),
+  discount: z.number().min(1, 'Discount must be at least 1').optional(),
+  discount_value: z.number().positive('Discount value must be positive').optional(),
+  type: z.enum(['percentage', 'fixed']).optional(),
+  discount_type: z.enum(['percentage', 'fixed']).optional(),
+  min_amount: z.number().nonnegative().optional(),
+  max_discount: z.number().nonnegative().nullable().optional(),
+  usage_limit: z.number().int().nonnegative().nullable().optional(),
+  limit: z.number().int().nonnegative().optional(),
+  used_count: z.number().int().nonnegative().optional(),
+  usage: z.number().int().nonnegative().optional(),
   expiry: z.string().optional(),
-  limit: z.number().optional()
+  expires_at: z.string().nullable().optional(),
+  status: z.enum(['Active', 'Expired', 'Inactive']).optional().default('Active'),
+  is_active: z.boolean().optional(),
 })
 
 // 7. Studio Creation/Editing Schema
@@ -85,10 +97,33 @@ export const StudioSchema = z.object({
   equipment: z.array(z.string()).optional(),
   equipmentAr: z.array(z.string()).optional(),
   location: z.string().optional(),
-  locationAr: z.string().optional()
+  locationAr: z.string().optional(),
+  maintenance_periods: z.array(
+    z.object({
+      start_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Start date must be YYYY-MM-DD'),
+      end_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'End date must be YYYY-MM-DD'),
+      reason: z.string().optional(),
+    })
+  ).optional().default([])
 })
 
-// 8. Service Creation/Editing Schema
+// 8. Equipment Creation/Editing Schema
+export const EquipmentSchema = z.object({
+  id: z.string().min(1, 'Equipment ID required'),
+  name: z.string().min(1, 'Name required'),
+  nameAr: z.string().optional(),
+  category: z.string().min(1, 'Category required'),
+  categoryAr: z.string().optional(),
+  desc: z.string().min(1, 'Description required'),
+  descAr: z.string().optional(),
+  price: z.number().nonnegative('Price cannot be negative'),
+  image: z.string().min(1, 'Image URL required'),
+  status: z.string().optional().default('Available'),
+  quantity: z.number().int().nonnegative().optional().default(1),
+  available_quantity: z.number().int().nonnegative().optional(),
+})
+
+// 9. Service Creation/Editing Schema
 export const ServiceSchema = z.object({
   id: z.string().min(1, 'Service ID required'),
   title: z.string().min(2, 'Title required'),

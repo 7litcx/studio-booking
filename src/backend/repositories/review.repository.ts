@@ -1,5 +1,5 @@
-import { StudioReview, ServiceReview } from '../models/Review'
-import { supabase, isSupabaseConfigured } from '@/lib/supabaseClient'
+import type { StudioReview, ServiceReview } from '../models/Review.ts'
+import { supabase, isSupabaseConfigured } from '../../lib/supabaseClient.ts'
 
 export class ReviewRepository {
   async getStudioReviews(studioId: string): Promise<StudioReview[]> {

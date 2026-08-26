@@ -7,7 +7,7 @@ import {
   CouponSchema,
   StudioSchema,
   ServiceSchema
-} from '../models/validation.schemas'
+} from '../models/validation.schemas.ts'
 
 export interface ValidationResult<T> {
   valid: boolean

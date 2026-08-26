@@ -1,3 +1,5 @@
+import type Redis from 'ioredis'
+
 interface CacheItem<T> {
   value: T
   expiry: number
@@ -8,8 +10,8 @@ interface CacheItem<T> {
  * Safely handles server vs browser client contexts to prevent bundling node internal modules (net/tls).
  */
 export class CacheService {
-  private redis: any = null
-  private memoryCache: Map<string, CacheItem<any>> = new Map()
+  private redis: Redis | null = null
+  private memoryCache: Map<string, CacheItem<unknown>> = new Map()
   private isRedisConnected: boolean = false
 
   constructor() {
@@ -18,16 +20,15 @@ export class CacheService {
       const redisUrl = process.env.REDIS_URL || process.env.KV_URL
       if (redisUrl) {
         try {
-          // This module is currently imported by client-side code. Keep the
-          // Node-only dependency lazy until repositories are server-only.
-          const Redis = eval('require')('ioredis')
-          this.redis = new Redis(redisUrl, {
+          const req = eval('require')
+          const RedisConstructor = req('ioredis')
+          this.redis = new RedisConstructor(redisUrl, {
             maxRetriesPerRequest: 1,
             connectTimeout: 2000,
             lazyConnect: true
           })
 
-          this.redis.connect().then(() => {
+          this.redis?.connect().then(() => {
             this.isRedisConnected = true
             console.log('[CacheService] Connected to Redis successfully')
           }).catch((error: Error) => {
@@ -50,7 +51,7 @@ export class CacheService {
         if (cached) {
           return JSON.parse(cached) as T
         }
-      } catch (err) {
+      } catch {
         console.warn(`[CacheService] Redis GET error for key "${key}", checking memory fallback`)
       }
     }
@@ -73,7 +74,7 @@ export class CacheService {
     if (this.isRedisConnected && this.redis) {
       try {
         await this.redis.set(key, JSON.stringify(value), 'EX', ttlSeconds)
-      } catch (err) {
+      } catch {
         console.warn(`[CacheService] Redis SET error for key "${key}"`)
       }
     }
@@ -87,7 +88,7 @@ export class CacheService {
     if (this.isRedisConnected && this.redis) {
       try {
         await this.redis.del(key)
-      } catch (err) {}
+      } catch {}
     }
     this.memoryCache.delete(key)
   }
@@ -105,9 +106,10 @@ export class CacheService {
         if (keys.length > 0) {
           await this.redis.del(...keys)
         }
-      } catch (err) {}
+      } catch {}
     }
   }
 }
 
 export const globalCacheService = new CacheService()
+

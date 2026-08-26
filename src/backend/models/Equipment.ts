@@ -9,4 +9,7 @@ export interface EquipmentItem {
   price: number
   image: string
   status: 'Available' | 'Maintenance' | 'Booked' | string
+  quantity?: number
+  available_quantity?: number
 }
+

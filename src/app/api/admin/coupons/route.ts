@@ -2,14 +2,27 @@ import { NextResponse } from 'next/server'
 import { z } from 'zod'
 import { supabaseAdmin } from '@/lib/supabaseAdmin'
 import { requireAdmin } from '@/lib/serverAuth'
+import { toCouponDbRow, fromCouponDbRow } from '@/backend/models/Coupon'
 
 const couponSchema = z.object({
-  id: z.string().min(1),
+  id: z.string().optional(),
   code: z.string().min(1).max(50),
-  discount: z.number().positive(),
-  type: z.enum(['percentage', 'fixed']),
-  status: z.enum(['Active', 'Inactive']).optional().default('Active'),
-  expiry: z.string().optional().default('2099-12-31'),
+  discount: z.number().positive().optional(),
+  discount_value: z.number().positive().optional(),
+  type: z.enum(['percentage', 'fixed']).optional(),
+  discount_type: z.enum(['percentage', 'fixed']).optional(),
+  min_amount: z.number().nonnegative().optional(),
+  max_discount: z.number().nonnegative().nullable().optional(),
+  usage_limit: z.number().int().nonnegative().nullable().optional(),
+  limit: z.number().int().nonnegative().optional(),
+  used_count: z.number().int().nonnegative().optional(),
+  usage: z.number().int().nonnegative().optional(),
+  status: z.enum(['Active', 'Inactive', 'Expired']).optional().default('Active'),
+  is_active: z.boolean().optional(),
+  expiry: z.string().optional(),
+  expires_at: z.string().nullable().optional(),
+}).refine(data => data.discount !== undefined || data.discount_value !== undefined, {
+  message: 'Discount value is required'
 })
 
 export async function GET(request: Request) {
@@ -19,7 +32,8 @@ export async function GET(request: Request) {
   const { data, error } = await supabaseAdmin.from('coupons').select('*').order('created_at', { ascending: false })
   if (error) return NextResponse.json({ error: 'Could not fetch coupons.' }, { status: 500 })
 
-  return NextResponse.json({ coupons: data ?? [] })
+  const coupons = (data ?? []).map(row => fromCouponDbRow(row))
+  return NextResponse.json({ coupons })
 }
 
 export async function POST(request: Request) {
@@ -30,7 +44,8 @@ export async function POST(request: Request) {
   const parsed = couponSchema.safeParse(body)
   if (!parsed.success) return NextResponse.json({ error: 'Invalid coupon payload.' }, { status: 400 })
 
-  const { error } = await supabaseAdmin.from('coupons').upsert(parsed.data)
+  const dbRow = toCouponDbRow(parsed.data)
+  const { error } = await supabaseAdmin.from('coupons').upsert(dbRow)
   if (error) return NextResponse.json({ error: 'Could not save coupon.' }, { status: 500 })
 
   return NextResponse.json({ success: true })

@@ -1,6 +1,6 @@
-import { ServiceItem } from '../models/Service'
-import { supabase, isSupabaseConfigured } from '@/lib/supabaseClient'
-import { globalCacheService } from '../services/cache.service'
+import type { ServiceItem } from '../models/Service.ts'
+import { supabase, isSupabaseConfigured } from '../../lib/supabaseClient.ts'
+import { globalCacheService } from '../services/cache.service.ts'
 
 export const DEFAULT_SERVICES: ServiceItem[] = [
   {

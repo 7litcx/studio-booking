@@ -1,11 +1,28 @@
-import { BookingRepository } from '../repositories/booking.repository'
-import { StudioBooking, ServiceBooking, EquipmentBooking } from '../models/Booking'
+import { BookingRepository } from '../repositories/booking.repository.ts'
+import { StudioRepository } from '../repositories/studio.repository.ts'
+import type { StudioBooking, ServiceBooking, EquipmentBooking } from '../models/Booking.ts'
+
+export function hasIntervalOverlap(
+  startA: string,
+  endA: string,
+  startB: string,
+  endB: string
+): boolean {
+  if (!startA || !endA || !startB || !endB) return false
+  const sA = startA.padStart(5, '0')
+  const eA = endA.padStart(5, '0')
+  const sB = startB.padStart(5, '0')
+  const eB = endB.padStart(5, '0')
+  return sA < eB && eA > sB
+}
 
 export class BookingService {
   private repo: BookingRepository
+  private studioRepo: StudioRepository
 
-  constructor() {
-    this.repo = new BookingRepository()
+  constructor(repo?: BookingRepository, studioRepo?: StudioRepository) {
+    this.repo = repo || new BookingRepository()
+    this.studioRepo = studioRepo || new StudioRepository()
   }
 
   // STUDIO AVAILABILITY & BOOKING
@@ -19,14 +36,46 @@ export class BookingService {
       String(b.studio_id) === String(studioId) &&
       b.booking_date === date &&
       b.status !== 'Cancelled' &&
-      ((startTime >= (b.start_time || '') && startTime < (b.end_time || '')) ||
-       (endTime > (b.start_time || '') && endTime <= (b.end_time || '')))
+      hasIntervalOverlap(startTime, endTime, b.start_time || '', b.end_time || '')
     )
     return conflicts.length === 0
   }
 
   async createStudioBooking(booking: StudioBooking): Promise<string | boolean> {
-    return this.repo.createStudioBooking(booking)
+    const guestCount = booking.guest_count !== undefined ? booking.guest_count : 1
+    if (guestCount <= 0) {
+      throw new Error('Guest count must be greater than zero.')
+    }
+
+    const studio = await this.studioRepo.getById(booking.studio_id)
+    if (!studio) {
+      throw new Error('Studio not found.')
+    }
+
+    if (studio.capacity && guestCount > studio.capacity) {
+      throw new Error(`Guest count (${guestCount}) exceeds studio capacity of ${studio.capacity}.`)
+    }
+
+    if (studio.maintenance_periods && Array.isArray(studio.maintenance_periods)) {
+      const inMaintenance = studio.maintenance_periods.some(
+        m => booking.booking_date >= m.start_date && booking.booking_date <= m.end_date
+      )
+      if (inMaintenance) {
+        throw new Error('Studio is under scheduled maintenance.')
+      }
+    }
+
+    const isAvailable = await this.checkStudioAvailability(
+      booking.studio_id,
+      booking.booking_date,
+      booking.start_time || '',
+      booking.end_time || ''
+    )
+    if (!isAvailable) {
+      throw new Error('Studio is not available for the selected time slot.')
+    }
+
+    return this.repo.createStudioBooking({ ...booking, guest_count: guestCount })
   }
 
   // SERVICE AVAILABILITY & BOOKING
@@ -62,3 +111,4 @@ export class BookingService {
     return this.repo.createEquipmentBooking(booking)
   }
 }
+

@@ -1,5 +1,5 @@
-import { StudioBooking, ServiceBooking, EquipmentBooking } from '../models/Booking'
-import { supabase, isSupabaseConfigured } from '@/lib/supabaseClient'
+import type { StudioBooking, ServiceBooking, EquipmentBooking } from '../models/Booking.ts'
+import { supabase, isSupabaseConfigured } from '../../lib/supabaseClient.ts'
 
 export class BookingRepository {
   // STUDIO BOOKINGS
@@ -8,7 +8,7 @@ export class BookingRepository {
       try {
         const { data, error } = await supabase.from('bookings').select('*').order('created_at', { ascending: false })
         if (data && !error) {
-          return data.map((b: any) => ({
+          return data.map((b: Record<string, any>) => ({
             id: b.id,
             studio_id: String(b.studio_id),
             studio_name: b.studio_name || '',
@@ -17,6 +17,7 @@ export class BookingRepository {
             end_date: b.end_date,
             start_time: b.start_time || '',
             end_time: b.end_time || '',
+            guest_count: b.guest_count !== undefined ? Number(b.guest_count) : 1,
             customer_name: b.customer_name,
             customer_email: b.customer_email,
             total_price: Number(b.total_price),
@@ -32,7 +33,7 @@ export class BookingRepository {
     if (typeof window !== 'undefined') {
       const stored = localStorage.getItem("dynamic_bookings")
       if (stored) {
-        try { return JSON.parse(stored) } catch(e) {}
+        try { return JSON.parse(stored) } catch {}
       }
     }
     return []
@@ -49,6 +50,7 @@ export class BookingRepository {
           end_date: booking.end_date,
           start_time: booking.start_time,
           end_time: booking.end_time,
+          guest_count: booking.guest_count || 1,
           customer_name: booking.customer_name,
           customer_email: booking.customer_email,
           total_price: booking.total_price,
@@ -77,7 +79,7 @@ export class BookingRepository {
       try {
         const { data, error } = await supabase.from('booking_services').select('*').order('created_at', { ascending: false })
         if (data && !error) {
-          return data.map((b: any) => ({
+          return data.map((b: Record<string, any>) => ({
             id: b.id,
             service_id: String(b.service_id),
             service_title: b.service_title || '',
@@ -99,7 +101,7 @@ export class BookingRepository {
     if (typeof window !== 'undefined') {
       const stored = localStorage.getItem("dynamic_service_bookings")
       if (stored) {
-        try { return JSON.parse(stored) } catch(e) {}
+        try { return JSON.parse(stored) } catch {}
       }
     }
     return []
@@ -142,7 +144,7 @@ export class BookingRepository {
       try {
         const { data, error } = await supabase.from('booking_equipment').select('*').order('created_at', { ascending: false })
         if (data && !error) {
-          return data.map((b: any) => ({
+          return data.map((b: Record<string, any>) => ({
             id: b.id,
             equipment_ids: b.equipment_ids || [],
             equipment_names: b.equipment_names || [],
@@ -166,7 +168,7 @@ export class BookingRepository {
     if (typeof window !== 'undefined') {
       const stored = localStorage.getItem("dynamic_equipment_bookings")
       if (stored) {
-        try { return JSON.parse(stored) } catch(e) {}
+        try { return JSON.parse(stored) } catch {}
       }
     }
     return []

@@ -27,6 +27,10 @@
 --    - Adds 'maintenance_periods' (JSONB) to 'studios'.
 --    - Creates stored procedure RPC 'create_booking_atomic' for transaction-locked slot reservation, operating hours validation, capacity checking, and conflict rollback.
 --
+-- 5. 20260826150000_enable_rls_all_tables.sql (NEW)
+--    - Enables Row Level Security (RLS) across ALL tables (studios, equipment, services, profiles, bookings, booking_services, booking_equipment, favorites, coupons, reviews, service_reviews, booking_logs).
+--    - Enforces granular policies: Public Catalog Read, Authenticated User Ownership Write/Delete, Active Coupon Read, and Admin Management across all entities.
+--
 -- To apply migrations to your local or remote Supabase instance:
 --   npx supabase db push
 --   OR apply migrations sequentially via the Supabase Dashboard SQL Editor.

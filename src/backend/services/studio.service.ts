@@ -1,5 +1,5 @@
-import { StudioRepository } from '../repositories/studio.repository'
-import { Studio } from '../models/Studio'
+import { StudioRepository } from '../repositories/studio.repository.ts'
+import type { Studio } from '../models/Studio.ts'
 
 export class StudioService {
   private repo: StudioRepository

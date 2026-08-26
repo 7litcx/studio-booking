@@ -1,14 +1,14 @@
-import { globalApiRouter } from '@/backend/routes'
-import { Studio } from '@/backend/models/Studio'
-import { ServiceItem } from '@/backend/models/Service'
-import { EquipmentItem } from '@/backend/models/Equipment'
-import { StudioBooking, ServiceBooking, EquipmentBooking } from '@/backend/models/Booking'
-import { StudioReview, ServiceReview } from '@/backend/models/Review'
-import { Coupon } from '@/backend/models/Coupon'
-import { DEFAULT_STUDIOS } from '@/backend/repositories/studio.repository'
-import { DEFAULT_EQUIPMENT } from '@/backend/repositories/equipment.repository'
-import { DEFAULT_SERVICES } from '@/backend/repositories/service.repository'
-import { supabase } from './supabaseClient'
+import { globalApiRouter } from '../backend/routes/index.ts'
+import type { Studio } from '../backend/models/Studio.ts'
+import type { ServiceItem } from '../backend/models/Service.ts'
+import type { EquipmentItem } from '../backend/models/Equipment.ts'
+import type { StudioBooking, ServiceBooking, EquipmentBooking } from '../backend/models/Booking.ts'
+import type { StudioReview, ServiceReview } from '../backend/models/Review.ts'
+import type { Coupon } from '../backend/models/Coupon.ts'
+import { DEFAULT_STUDIOS } from '../backend/repositories/studio.repository.ts'
+import { DEFAULT_EQUIPMENT } from '../backend/repositories/equipment.repository.ts'
+import { DEFAULT_SERVICES } from '../backend/repositories/service.repository.ts'
+import { supabase } from './supabaseClient.ts'
 
 export type { Studio, ServiceItem, EquipmentItem, StudioBooking, ServiceBooking, EquipmentBooking, StudioReview, ServiceReview, Coupon }
 export type Booking = StudioBooking
@@ -22,7 +22,7 @@ export const getCachedStudios = (): Studio[] => {
       try {
         const parsed = JSON.parse(stored)
         if (Array.isArray(parsed) && parsed.length > 0) return parsed
-      } catch (e) {}
+      } catch {}
     }
   }
   return DEFAULT_STUDIOS
@@ -35,13 +35,13 @@ export const getCachedEquipment = (): EquipmentItem[] => {
       try {
         const parsed = JSON.parse(stored)
         if (Array.isArray(parsed) && parsed.length > 0) return parsed
-      } catch (e) {}
+      } catch {}
     }
   }
   return DEFAULT_EQUIPMENT
 }
 
-export const safeSetLocalStorage = (key: string, data: any) => {
+export const safeSetLocalStorage = (key: string, data: unknown) => {
   if (typeof window === 'undefined') return
   try {
     localStorage.setItem(key, JSON.stringify(data))
@@ -58,7 +58,7 @@ export const getCachedServices = (): ServiceItem[] => {
       try {
         const parsed = JSON.parse(stored)
         if (Array.isArray(parsed) && parsed.length > 0) return parsed
-      } catch (e) {}
+      } catch {}
     }
   }
   return DEFAULT_SERVICES
@@ -145,7 +145,7 @@ export const getStudioAvailability = (studioId: string): string[] => {
     try {
       const parsed = JSON.parse(stored)
       if (Array.isArray(parsed)) return parsed
-    } catch (e) {}
+    } catch {}
   }
   return []
 }
@@ -276,12 +276,12 @@ export const getCoupons = async (): Promise<Coupon[]> => {
       const data = await res.json()
       if (Array.isArray(data.coupons)) return data.coupons
     }
-  } catch (e) {}
+  } catch {}
 
   if (typeof window !== 'undefined') {
     const stored = localStorage.getItem("dynamic_coupons")
     if (stored) {
-      try { return JSON.parse(stored) } catch(e) {}
+      try { return JSON.parse(stored) } catch {}
     }
   }
   return [
@@ -314,6 +314,42 @@ export const saveCoupon = async (coupon: Coupon): Promise<boolean> => {
   return false
 }
 
+// AVAILABILITY & OVERLAP HELPERS
+/**
+ * Strict half-open interval overlap check: [startA, endA) and [startB, endB).
+ * Ensures time normalization (padStart(5, '0')).
+ */
+export function hasIntervalOverlap(
+  startA: string,
+  endA: string,
+  startB: string,
+  endB: string
+): boolean {
+  if (!startA || !endA || !startB || !endB) return false
+  const sA = startA.padStart(5, '0')
+  const eA = endA.padStart(5, '0')
+  const sB = startB.padStart(5, '0')
+  const eB = endB.padStart(5, '0')
+  return sA < eB && eA > sB
+}
+
+/**
+ * Closed date range overlap check: [startA, endA] and [startB, endB] inclusive.
+ */
+export function hasDateRangeOverlap(
+  startA: string,
+  endA: string,
+  startB: string,
+  endB: string
+): boolean {
+  if (!startA || !startB) return false
+  const sA = startA.split('T')[0].split(' ')[0]
+  const eA = (endA || startA).split('T')[0].split(' ')[0]
+  const sB = startB.split('T')[0].split(' ')[0]
+  const eB = (endB || startB).split('T')[0].split(' ')[0]
+  return sA <= eB && eA >= sB
+}
+
 // BOOKINGS
 export const getUserBookings = async (): Promise<{ studio: StudioBooking[]; service: ServiceBooking[]; equipment: EquipmentBooking[] }> => {
   try {
@@ -337,14 +373,18 @@ export const createBooking = async (booking: StudioBooking): Promise<string | bo
   return createAuthenticatedBooking('studio', booking)
 }
 
-export const checkStudioAvailability = async (studioId: string, date: string, startTime: string, endTime: string): Promise<boolean> => {
+export const checkStudioAvailability = async (
+  studioId: string,
+  date: string,
+  startTime: string,
+  endTime: string
+): Promise<boolean> => {
   const bookings = await getBookings()
   const conflicts = bookings.filter(b => 
     String(b.studio_id) === String(studioId) &&
     b.booking_date === date &&
     b.status !== 'Cancelled' &&
-    ((startTime >= (b.start_time || '') && startTime < (b.end_time || '')) ||
-     (endTime > (b.start_time || '') && endTime <= (b.end_time || '')))
+    hasIntervalOverlap(startTime, endTime, b.start_time || '', b.end_time || '')
   )
   return conflicts.length === 0
 }
@@ -365,6 +405,98 @@ export const getEquipmentBookings = async (): Promise<EquipmentBooking[]> => {
 
 export const createEquipmentBooking = async (booking: EquipmentBooking): Promise<string | boolean> => {
   return createAuthenticatedBooking('equipment', booking)
+}
+
+export interface DynamicEquipmentAvailabilityResult {
+  available: boolean
+  totalQuantity: number
+  bookedQuantity: number
+  remainingQuantity: number
+}
+
+export const checkEquipmentItemAvailability = async (
+  equipmentId: string,
+  startDate: string,
+  endDate?: string,
+  requestedQuantity: number = 1
+): Promise<DynamicEquipmentAvailabilityResult> => {
+  const allEquipment = await getEquipment()
+  const item = allEquipment.find(e => String(e.id) === String(equipmentId))
+  const totalQuantity = item ? (item.quantity ?? 1) : 0
+  const isMaintenance = item?.status === 'Maintenance'
+
+  if (isMaintenance || totalQuantity <= 0) {
+    return {
+      available: false,
+      totalQuantity: 0,
+      bookedQuantity: 0,
+      remainingQuantity: 0
+    }
+  }
+
+  const existingBookings = await getEquipmentBookings()
+  let bookedQuantity = 0
+
+  for (const b of existingBookings) {
+    if (b.status === 'Cancelled') continue
+    const containsItem = (b.equipment_ids || []).some(id => String(id) === String(equipmentId))
+    if (!containsItem) continue
+
+    const bStart = b.booking_date
+    const bEnd = b.end_date || b.booking_date
+    if (hasDateRangeOverlap(startDate, endDate || startDate, bStart, bEnd)) {
+      bookedQuantity += 1
+    }
+  }
+
+  const remainingQuantity = Math.max(0, totalQuantity - bookedQuantity)
+  return {
+    available: remainingQuantity >= requestedQuantity,
+    totalQuantity,
+    bookedQuantity,
+    remainingQuantity
+  }
+}
+
+export const getAvailableEquipment = async (
+  startDate?: string,
+  endDate?: string
+): Promise<EquipmentItem[]> => {
+  const allEquipment = await getEquipment()
+  if (!startDate) return allEquipment
+
+  const existingBookings = await getEquipmentBookings()
+  const result: EquipmentItem[] = []
+
+  for (const item of allEquipment) {
+    const totalQty = item.quantity ?? 1
+    if (item.status === 'Maintenance') {
+      result.push({ ...item, available_quantity: 0, status: 'Maintenance' })
+      continue
+    }
+
+    let bookedQty = 0
+    for (const b of existingBookings) {
+      if (b.status === 'Cancelled') continue
+      const hasItem = (b.equipment_ids || []).some(id => String(id) === String(item.id))
+      if (!hasItem) continue
+
+      const bStart = b.booking_date
+      const bEnd = b.end_date || b.booking_date
+      if (hasDateRangeOverlap(startDate, endDate || startDate, bStart, bEnd)) {
+        bookedQty += 1
+      }
+    }
+
+    const remainingQty = Math.max(0, totalQty - bookedQty)
+    result.push({
+      ...item,
+      available_quantity: remainingQty,
+      status: remainingQty > 0 ? 'Available' : 'Booked'
+    })
+  }
+
+  return result
 }
 
 export type BookingResult = { success: true; id: string } | { success: false; error: string }

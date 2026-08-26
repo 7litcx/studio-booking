@@ -1,5 +1,5 @@
-import { StudioService } from '../services/studio.service'
-import { Studio } from '../models/Studio'
+import { StudioService } from '../services/studio.service.ts'
+import type { Studio } from '../models/Studio.ts'
 
 export class StudioController {
   private service: StudioService

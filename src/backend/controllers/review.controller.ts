@@ -1,5 +1,5 @@
-import { ReviewService } from '../services/review.service'
-import { StudioReview, ServiceReview } from '../models/Review'
+import { ReviewService } from '../services/review.service.ts'
+import type { StudioReview, ServiceReview } from '../models/Review.ts'
 
 export class ReviewController {
   private service: ReviewService
