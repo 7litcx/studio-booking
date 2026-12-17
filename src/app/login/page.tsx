@@ -8,6 +8,7 @@ import { Input } from '../../components/ui/input'
 import { toast } from 'sonner'
 import { useLanguage } from '../../lib/LanguageContext'
 import { useAuth } from '../../lib/AuthContext'
+import { supabase, isSupabaseConfigured } from '../../lib/supabaseClient'
 import { motion, AnimatePresence } from 'framer-motion'
 
 import { ValidationMiddleware } from '../../backend/middlewares/validation.middleware'
@@ -102,11 +103,29 @@ export default function Login() {
   const handleSocialLogin = async (provider: 'google' | 'apple') => {
     try {
       await loginWithSocial(provider)
-      toast.success(language === 'ar' ? `تم الدخول بواسطة ${provider === 'google' ? 'قوقل' : 'ابل'} بنجاح` : `Logged in via ${provider === 'google' ? 'Google' : 'Apple'} successfully`)
-      setTimeout(() => router.push('/dashboard'), 1000)
-    } catch (error) {
-      toast.error('Social auth failed')
+    } catch {
+      toast.error(language === 'ar' ? 'فشل تسجيل الدخول عبر المزود الخارجي' : 'Social auth failed')
     }
+  }
+
+  const handleForgotPassword = async (e: React.MouseEvent) => {
+    e.preventDefault()
+    if (!email.trim()) {
+      toast.error(language === 'ar' ? 'يرجى إدخال بريدك الإلكتروني أولاً' : 'Please enter your email address first')
+      return
+    }
+    if (!isSupabaseConfigured || !supabase) {
+      toast.error(language === 'ar' ? 'خدمة استعادة كلمة المرور غير مفعلة' : 'Password reset is not configured')
+      return
+    }
+    const { error } = await supabase.auth.resetPasswordForEmail(email.trim(), {
+      redirectTo: `${window.location.origin}/login`,
+    })
+    if (error) {
+      toast.error(error.message)
+      return
+    }
+    toast.success(language === 'ar' ? 'تم إرسال رابط استعادة كلمة المرور إلى بريدك الإلكتروني' : 'Password reset link sent to your email')
   }
 
   if (loading) {
@@ -236,9 +255,13 @@ export default function Login() {
                   {t('login.password')}
                 </label>
                 {activeTab === 'login' && (
-                  <a href="#" className="text-xs text-primary hover:underline font-medium">
+                  <button
+                    type="button"
+                    onClick={handleForgotPassword}
+                    className="text-xs text-primary hover:underline font-medium cursor-pointer"
+                  >
                     {t('login.forgot')}
-                  </a>
+                  </button>
                 )}
               </div>
               <Input 

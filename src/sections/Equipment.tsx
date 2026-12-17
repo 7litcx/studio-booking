@@ -3,7 +3,7 @@ import { motion, AnimatePresence } from 'framer-motion'
 import { Camera, Lightbulb, Mic } from 'lucide-react'
 import Link from 'next/link'
 import { useLanguage } from '../lib/LanguageContext'
-import { getEquipment, getCachedEquipment, safeSetLocalStorage, EquipmentItem } from '../lib/availability'
+import { DEFAULT_EQUIPMENT, getEquipment, getCachedEquipment, safeSetLocalStorage, EquipmentItem } from '../lib/availability'
 import { SarSymbol } from '../components/SarSymbol'
 
 const mapCategory = (cat: string) => {
@@ -19,11 +19,11 @@ export default function Equipment() {
   const [selectedCategory, setSelectedCategory] = useState('all')
   const { t, language } = useLanguage()
   const [equipmentList, setEquipmentList] = useState<EquipmentItem[]>(() => {
-    return getCachedEquipment().filter(item => item.status === 'Available')
+    return DEFAULT_EQUIPMENT.filter(item => item.status === 'Available')
   })
-  const [loading, setLoading] = useState(false)
 
   useEffect(() => {
+    setEquipmentList(getCachedEquipment().filter(item => item.status === 'Available'))
     async function loadData() {
       try {
         const data = await getEquipment()
@@ -32,8 +32,6 @@ export default function Equipment() {
         safeSetLocalStorage('cached_equipment', data)
       } catch (err) {
         console.error("Failed to load equipment:", err)
-      } finally {
-        setLoading(false)
       }
     }
     loadData()
@@ -57,9 +55,6 @@ export default function Equipment() {
       <div className="container mx-auto px-6 relative z-10">
         <div className="flex flex-col md:flex-row justify-between items-start md:items-end mb-16 gap-8">
           <div>
-            <span className="text-primary font-cinematic uppercase tracking-widest text-sm font-semibold mb-2 block">
-              {t('eq.badge')}
-            </span>
             <h2 className="text-4xl md:text-5xl font-cinematic font-bold">
               {t('eq.title')}
             </h2>
@@ -125,10 +120,14 @@ export default function Equipment() {
                     </h3>
                     
                     {/* Sleek Accent Price Tag */}
-                    <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-primary/10 border border-primary/20 text-primary shrink-0 shadow-xs">
-                      <span className="text-lg font-extrabold font-cinematic leading-none">{item.price}</span>
-                      <SarSymbol className="h-5 w-auto dark:invert shrink-0" />
-                      <span className="text-[11px] font-medium opacity-80 leading-none">/ {t('eq.day')}</span>
+                    <div className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-primary/10 border border-primary/20 text-primary shrink-0 whitespace-nowrap">
+                      <span className="inline-flex items-center gap-1 text-base font-extrabold font-cinematic tabular-nums leading-none">
+                        <span>{item.price}</span>
+                        <SarSymbol className="h-3.5 w-auto text-primary shrink-0" />
+                      </span>
+                      <span className="text-[11px] font-semibold text-primary/75 leading-none">
+                        / {t('eq.day')}
+                      </span>
                     </div>
                   </div>
 

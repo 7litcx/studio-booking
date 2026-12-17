@@ -36,9 +36,6 @@ export default function Faq() {
       
       <div className="container mx-auto px-6 max-w-4xl relative z-10">
         <div className="text-center mb-20">
-          <span className="text-primary font-cinematic uppercase tracking-widest text-sm font-semibold mb-2 block">
-            {t('faq.badge')}
-          </span>
           <h2 className="text-4xl md:text-5xl font-cinematic font-bold">
             {t('faq.title')}
           </h2>

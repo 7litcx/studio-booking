@@ -124,7 +124,7 @@ export class ServiceRepository {
 
   async save(service: ServiceItem): Promise<boolean> {
     let success = false
-    if (isSupabaseConfigured) {
+    if (isSupabaseConfigured && supabase) {
       try {
         const payload = {
           id: service.id,

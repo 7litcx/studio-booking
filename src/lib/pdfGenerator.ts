@@ -1,7 +1,6 @@
 import PDFDocument from 'pdfkit'
-import fs from 'fs'
 import path from 'path'
-import { formatArabicForPdf } from './arabicReshaper'
+import { formatArabicForPdf } from './arabicReshaper.ts'
 
 function getAmiriFontPaths() {
   const regPath = path.join(process.cwd(), 'src', 'lib', 'fonts', 'Amiri-Regular.ttf')
@@ -191,7 +190,12 @@ export function generateInvoicePdf(invoice: {
 }): Buffer {
   const sanitize = (str: string, fallback = 'N/A') => {
     if (!str) return fallback
-    const clean = str.replace(/[^\x20-\x7E]/g, '').trim()
+    const clean = str
+      .replace(/[^\x20-\x7E]/g, '')
+      .replace(/\\/g, '\\\\')
+      .replace(/\(/g, '\\(')
+      .replace(/\)/g, '\\)')
+      .trim()
     return clean || fallback
   }
 

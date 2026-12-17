@@ -32,9 +32,6 @@ export default function HowItWorks() {
       
       <div className="container mx-auto px-6 relative z-10">
         <div className="text-center max-w-2xl mx-auto mb-24">
-          <span className="text-primary font-cinematic uppercase tracking-widest text-sm font-semibold mb-2 block">
-            {t('how.badge')}
-          </span>
           <h2 className="text-4xl md:text-5xl font-cinematic font-bold">
             {t('how.title')}
           </h2>

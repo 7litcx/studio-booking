@@ -35,7 +35,6 @@ function toDbRow(service: z.infer<typeof serviceSchema>) {
     desc: service.desc,
     desc_ar: service.descAr || service.desc,
     image: service.image,
-    images: service.images ?? [],
     status: service.status ?? 'Available',
     duration_hours: service.durationHours,
     available_slots: service.availableSlots ?? [],

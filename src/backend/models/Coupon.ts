@@ -23,12 +23,19 @@ export function toCouponDbRow(coupon: Partial<Coupon>): Record<string, unknown> 
   const discountType = (coupon.discount_type ?? coupon.type ?? 'percentage') as 'percentage' | 'fixed'
   const isActive = coupon.is_active !== undefined ? Boolean(coupon.is_active) : (coupon.status !== 'Inactive' && coupon.status !== 'Expired')
   const expiresAt = coupon.expires_at ?? (coupon.expiry ? (coupon.expiry.includes('T') ? coupon.expiry : `${coupon.expiry}T23:59:59Z`) : null)
+  const expiryStr = coupon.expiry ?? (expiresAt ? expiresAt.split('T')[0] : '2099-12-31')
   const usageLimit = coupon.usage_limit !== undefined ? coupon.usage_limit : (coupon.limit !== undefined ? coupon.limit : null)
   const usedCount = Number(coupon.used_count ?? coupon.usage ?? 0)
+  const statusStr = coupon.status ?? (isActive ? 'Active' : 'Inactive')
 
   return {
     ...(coupon.id ? { id: coupon.id } : {}),
     code: (coupon.code || '').trim().toUpperCase(),
+    discount: discountVal,
+    usage: usedCount,
+    limit: usageLimit !== null && usageLimit !== undefined ? Number(usageLimit) : 100,
+    expiry: expiryStr,
+    status: statusStr,
     discount_type: discountType,
     discount_value: discountVal,
     min_amount: coupon.min_amount !== undefined ? Number(coupon.min_amount) : 0,

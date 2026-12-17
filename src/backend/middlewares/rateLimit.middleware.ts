@@ -98,4 +98,20 @@ export class RateLimitMiddleware {
   static recordSuccessfulLogin(identifier: string): void {
     this.lockouts.delete(identifier.toLowerCase())
   }
+
+  /**
+   * Bot Honeypot Protection: Checks hidden honeypot fields that legitimate users never fill.
+   * If present and non-empty, the request originates from an automated bot.
+   */
+  static checkHoneypot(body: unknown): boolean {
+    if (!body || typeof body !== 'object') return false
+    const b = body as Record<string, unknown>
+    const honeypotFields = ['bot_check', 'hp_trap', 'website_url_hp', 'fax_number_hp']
+    for (const field of honeypotFields) {
+      if (b[field] !== undefined && b[field] !== null && String(b[field]).trim() !== '') {
+        return true // Bot detected
+      }
+    }
+    return false
+  }
 }

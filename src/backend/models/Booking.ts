@@ -13,6 +13,8 @@ export interface StudioBooking {
   status: 'Confirmed' | 'Pending' | 'Cancelled' | 'Completed' | string
   time_slots?: string[]
   guest_count?: number
+  equipment_ids?: string[]
+  coupon_code?: string
   created_at?: string
 }
 
@@ -27,6 +29,7 @@ export interface ServiceBooking {
   customer_email: string
   total_price: number
   status: 'Confirmed' | 'Pending' | 'Cancelled' | 'Completed' | string
+  coupon_code?: string
   created_at?: string
 }
 
@@ -43,5 +46,6 @@ export interface EquipmentBooking {
   customer_email: string
   total_price: number
   status: 'Confirmed' | 'Pending' | 'Cancelled' | 'Completed' | string
+  coupon_code?: string
   created_at?: string
 }

@@ -37,10 +37,14 @@ import {
   toggleDateAvailability, 
   formatDate,
   getStudios,
-  saveStudios,
+  saveStudio,
+  deleteStudio,
   getBookings,
+  getAdminBookings,
+  updateAdminBookingStatus,
   getCoupons,
   saveCoupon,
+  deleteCouponById,
   getEquipment,
   saveEquipmentItem,
   deleteEquipmentItem,
@@ -130,11 +134,23 @@ export default function Admin() {
   const [modalSubTab, setModalSubTab] = useState<'basic' | 'media' | 'details'>('basic')
   const [uploadedImages, setUploadedImages] = useState<string[]>([])
 
+  const ALLOWED_IMAGE_TYPES = ['image/jpeg', 'image/png', 'image/webp']
+  const MAX_FILE_SIZE = 5 * 1024 * 1024 // 5MB
+
   const handleImageUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = e.target.files
     if (!files) return
     
     Array.from(files).forEach(file => {
+      if (!ALLOWED_IMAGE_TYPES.includes(file.type)) {
+        toast.error(language === 'ar' ? 'نوع الملف غير مدعوم. يرجى اختيار صورة JPG أو PNG أو WebP' : 'Unsupported file type. Please select a JPG, PNG, or WebP image.')
+        return
+      }
+      if (file.size > MAX_FILE_SIZE) {
+        toast.error(language === 'ar' ? 'حجم الصورة كبير جداً (الحد الأقصى 5 ميجابايت)' : 'Image is too large (maximum 5MB allowed).')
+        return
+      }
+
       const reader = new FileReader()
       reader.onloadend = () => {
         if (typeof reader.result === 'string') {
@@ -153,6 +169,15 @@ export default function Admin() {
     const file = e.target.files?.[0]
     if (!file) return
     
+    if (!ALLOWED_IMAGE_TYPES.includes(file.type)) {
+      toast.error(language === 'ar' ? 'نوع الملف غير مدعوم. يرجى اختيار صورة JPG أو PNG أو WebP' : 'Unsupported file type. Please select a JPG, PNG, or WebP image.')
+      return
+    }
+    if (file.size > MAX_FILE_SIZE) {
+      toast.error(language === 'ar' ? 'حجم الصورة كبير جداً (الحد الأقصى 5 ميجابايت)' : 'Image is too large (maximum 5MB allowed).')
+      return
+    }
+
     const reader = new FileReader()
     reader.onloadend = () => {
       if (typeof reader.result === 'string') {
@@ -168,6 +193,18 @@ export default function Admin() {
 
   // Customers state
   const [suspendedEmails, setSuspendedEmails] = useState<string[]>([])
+
+  useEffect(() => {
+    try {
+      const stored = localStorage.getItem('admin_suspended_emails')
+      if (stored) {
+        const parsed = JSON.parse(stored)
+        if (Array.isArray(parsed)) setSuspendedEmails(parsed)
+      }
+    } catch {
+      // Ignore malformed storage
+    }
+  }, [])
   const [customers, setCustomers] = useState<{
     id: string
     name: string
@@ -274,15 +311,17 @@ export default function Admin() {
       }
 
       try {
-        const [bList, cList, eqList, eqBList, sList, sBList, stList] = await Promise.all([
-          getBookings(),
+        const [adminRes, cList, eqList, sList, stList] = await Promise.all([
+          getAdminBookings(),
           getCoupons(),
           getEquipment(),
-          getEquipmentBookings(),
           getServices(),
-          getServiceBookings(),
           fetchStudios()
         ])
+
+        const bList = adminRes.studio.length > 0 ? adminRes.studio : await getBookings()
+        const eqBList = adminRes.equipment.length > 0 ? adminRes.equipment : await getEquipmentBookings()
+        const sBList = adminRes.service.length > 0 ? adminRes.service : await getServiceBookings()
 
         setBookings(bList)
         setCoupons(cList)
@@ -299,35 +338,36 @@ export default function Admin() {
     loadAllData()
 
     // Real-time synchronization across all booking types
-    if (isSupabaseConfigured && supabase) {
-      const studioChannel = supabase
+    const sb = supabase
+    if (isSupabaseConfigured && sb) {
+      const studioChannel = sb
         .channel('admin_realtime_bookings')
         .on('postgres_changes', { event: '*', schema: 'public', table: 'bookings' }, async () => {
-          const fresh = await getBookings()
-          setBookings(fresh)
+          const adminRes = await getAdminBookings()
+          setBookings(adminRes.studio.length > 0 ? adminRes.studio : await getBookings())
         })
         .subscribe()
 
-      const eqChannel = supabase
+      const eqChannel = sb
         .channel('admin_realtime_eq_bookings')
         .on('postgres_changes', { event: '*', schema: 'public', table: 'booking_equipment' }, async () => {
-          const freshEq = await getEquipmentBookings()
-          setEquipmentBookings(freshEq)
+          const adminRes = await getAdminBookings()
+          setEquipmentBookings(adminRes.equipment.length > 0 ? adminRes.equipment : await getEquipmentBookings())
         })
         .subscribe()
 
-      const srvChannel = supabase
+      const srvChannel = sb
         .channel('admin_realtime_srv_bookings')
         .on('postgres_changes', { event: '*', schema: 'public', table: 'booking_services' }, async () => {
-          const freshSrv = await getServiceBookings()
-          setServiceBookings(freshSrv)
+          const adminRes = await getAdminBookings()
+          setServiceBookings(adminRes.service.length > 0 ? adminRes.service : await getServiceBookings())
         })
         .subscribe()
 
       return () => {
-        supabase.removeChannel(studioChannel)
-        supabase.removeChannel(eqChannel)
-        supabase.removeChannel(srvChannel)
+        sb.removeChannel(studioChannel)
+        sb.removeChannel(eqChannel)
+        sb.removeChannel(srvChannel)
       }
     }
   }, [])
@@ -492,9 +532,15 @@ export default function Admin() {
     const cust = customers.find(c => c.id === id)
     if (!cust) return
     const email = cust.email.toLowerCase()
-    setSuspendedEmails(prev => 
-      prev.includes(email) ? prev.filter(e => e !== email) : [...prev, email]
-    )
+    setSuspendedEmails(prev => {
+      const next = prev.includes(email) ? prev.filter(e => e !== email) : [...prev, email]
+      try {
+        localStorage.setItem('admin_suspended_emails', JSON.stringify(next))
+      } catch {
+        // Ignore storage quota issues
+      }
+      return next
+    })
   }
 
   const handleRefundPayment = async (id: string) => {
@@ -512,9 +558,16 @@ export default function Admin() {
 
     setBookings(prev => prev.map(b => b.id === targetBooking.id ? { ...b, status: 'Cancelled' } : b))
 
-    if (isSupabaseConfigured && supabase) {
+    const ok = await updateAdminBookingStatus('studio', targetBooking.id, 'Cancelled')
+    if (ok) {
+      toast.success(language === 'ar' ? 'تم استرداد المبلغ وتحديث حالة الحجز' : 'Payment refunded and booking status updated')
+      return
+    }
+
+    const sb = supabase
+    if (isSupabaseConfigured && sb) {
       try {
-        const { error } = await supabase
+        const { error } = await sb
           .from('bookings')
           .update({ status: 'Cancelled' })
           .eq('id', targetBooking.id)
@@ -532,12 +585,21 @@ export default function Admin() {
   }
 
   const handleUpdateBookingStatus = async (bookingId: string, newStatus: string) => {
-    // Update local state first
     setBookings(prev => prev.map(b => b.id === bookingId ? { ...b, status: newStatus } : b))
 
-    if (isSupabaseConfigured && supabase) {
+    const validStatuses = ['Pending', 'Confirmed', 'Cancelled', 'Completed'] as const
+    if (validStatuses.includes(newStatus as any)) {
+      const ok = await updateAdminBookingStatus('studio', bookingId, newStatus as any)
+      if (ok) {
+        toast.success(language === 'ar' ? 'تم تحديث حالة الحجز بنجاح!' : 'Booking status updated successfully!')
+        return
+      }
+    }
+
+    const sb = supabase
+    if (isSupabaseConfigured && sb) {
       try {
-        const { error } = await supabase
+        const { error } = await sb
           .from('bookings')
           .update({ status: newStatus })
           .eq('id', bookingId)
@@ -599,25 +661,36 @@ export default function Admin() {
     }
   }
 
-  const handleDeleteCoupon = (code: string) => {
-    if (window.confirm(language === 'ar' ? 'هل أنت متأكد من حذف هذا الكوبون؟' : 'Are you sure you want to delete this coupon?')) {
-      const updated = coupons.filter(c => c.code !== code)
-      setCoupons(updated)
-      
-      if (isSupabaseConfigured && supabase) {
-        supabase.from('coupons').delete().eq('code', code).then(({ error }) => {
-          if (error) {
-            console.error("Error deleting coupon in Supabase:", error.message)
-            toast.error(language === 'ar' ? "فشل حذف الكوبون من قاعدة البيانات" : "Failed to delete coupon from database")
-            setCoupons(coupons)
-          } else {
-            toast.success(language === 'ar' ? "تم حذف الكوبون بنجاح!" : "Coupon deleted successfully!")
-          }
-        })
-      } else {
-        localStorage.setItem("dynamic_coupons", JSON.stringify(updated))
-        toast.success(language === 'ar' ? "تم حذف الكوبون محلياً بنجاح!" : "Coupon deleted locally successfully!")
+  const handleDeleteCoupon = async (code: string) => {
+    if (!window.confirm(language === 'ar' ? 'هل أنت متأكد من حذف هذا الكوبون؟' : 'Are you sure you want to delete this coupon?')) {
+      return
+    }
+    const target = coupons.find(c => c.code === code)
+    const previousCoupons = [...coupons]
+    const updated = coupons.filter(c => c.code !== code)
+    setCoupons(updated)
+
+    if (target?.id) {
+      const ok = await deleteCouponById(target.id)
+      if (ok) {
+        toast.success(language === 'ar' ? "تم حذف الكوبون بنجاح!" : "Coupon deleted successfully!")
+        return
       }
+    }
+
+    const sb = supabase
+    if (isSupabaseConfigured && sb) {
+      const { error } = await sb.from('coupons').delete().eq('code', code)
+      if (error) {
+        console.error("Error deleting coupon in Supabase:", error.message)
+        toast.error(language === 'ar' ? "فشل حذف الكوبون من قاعدة البيانات" : "Failed to delete coupon from database")
+        setCoupons(previousCoupons)
+      } else {
+        toast.success(language === 'ar' ? "تم حذف الكوبون بنجاح!" : "Coupon deleted successfully!")
+      }
+    } else {
+      localStorage.setItem("dynamic_coupons", JSON.stringify(updated))
+      toast.success(language === 'ar' ? "تم حذف الكوبون محلياً بنجاح!" : "Coupon deleted locally successfully!")
     }
   }
 
@@ -747,30 +820,24 @@ export default function Admin() {
     setIsStudioModalOpen(true)
   }
 
-  const handleDeleteStudio = (studioId: string) => {
-    if (window.confirm(language === 'ar' ? 'هل أنت متأكد من حذف هذا الاستوديو؟' : 'Are you sure you want to delete this studio?')) {
-      const updated = studios.filter(s => s.id !== studioId)
-      setStudios(updated)
-      saveStudios(updated)
-      
-      if (isSupabaseConfigured && supabase) {
-        supabase.from('studios').delete().eq('id', studioId).then(({ error }) => {
-          if (error) {
-            console.error("Error deleting studio in Supabase:", error.message)
-            toast.error(language === 'ar' ? "فشل حذف الاستوديو من قاعدة البيانات" : "Failed to delete studio from database")
-            setStudios(studios)
-            saveStudios(studios)
-          } else {
-            toast.success(language === 'ar' ? "تم حذف الاستوديو بنجاح!" : "Studio deleted successfully!")
-          }
-        })
-      } else {
-        toast.success(language === 'ar' ? "تم حذف الاستوديو محلياً بنجاح!" : "Studio deleted locally successfully!")
-      }
+  const handleDeleteStudio = async (studioId: string) => {
+    if (!window.confirm(language === 'ar' ? 'هل أنت متأكد من حذف هذا الاستوديو؟' : 'Are you sure you want to delete this studio?')) {
+      return
+    }
+    const previousStudios = [...studios]
+    const updated = studios.filter(s => s.id !== studioId)
+    setStudios(updated)
+
+    const ok = await deleteStudio(studioId)
+    if (ok) {
+      toast.success(language === 'ar' ? "تم حذف الاستوديو بنجاح!" : "Studio deleted successfully!")
+    } else {
+      toast.error(language === 'ar' ? "فشل حذف الاستوديو من قاعدة البيانات" : "Failed to delete studio from database")
+      setStudios(previousStudios)
     }
   }
 
-  const handleSaveStudio = (e: React.FormEvent) => {
+  const handleSaveStudio = async (e: React.FormEvent) => {
     e.preventDefault()
     if (!studioName.trim()) return
 
@@ -804,15 +871,27 @@ export default function Admin() {
       locationAr: studioLocationAr
     }
 
-    const nextStudios = editingStudio 
+    const previousStudios = [...studios]
+    const nextStudios = editingStudio
       ? studios.map(s => s.id === editingStudio.id ? updatedStudio : s)
       : [...studios, updatedStudio]
 
     setStudios(nextStudios)
-    saveStudios(nextStudios)
+    setIsStudioModalOpen(false)
 
-    if (isSupabaseConfigured && supabase) {
-      supabase.from('studios').upsert({
+    const ok = await saveStudio(updatedStudio)
+    if (ok) {
+      toast.success(
+        language === 'ar'
+          ? "تم حفظ الاستوديو بنجاح في قاعدة البيانات!"
+          : "Studio saved successfully in the database!"
+      )
+      return
+    }
+
+    const sb = supabase
+    if (isSupabaseConfigured && sb) {
+      const { error } = await sb.from('studios').upsert({
         id: targetId,
         name: studioName,
         name_ar: studioNameAr,
@@ -827,67 +906,22 @@ export default function Admin() {
         amenities: parsedAmenities,
         amenities_ar: parsedAmenitiesAr,
         equipment: parsedEquipment,
-        equipment_ar: parsedEquipmentAr,
-        location: studioLocation,
-        location_ar: studioLocationAr
-      }).then(({ error }) => {
-        if (error) {
-          console.error("Error upserting studio in Supabase:", error.message, error.details, error.hint)
-          if (error.message.includes('column') || error.message.includes('schema cache') || error.message.includes('location')) {
-            toast.warning(
-              language === 'ar'
-                ? "تنبيه: لم يتم العثور على أعمدة الموقع في قاعدة البيانات. تم الحفظ بدونها. يرجى تشغيل كود SQL لتفعيلها."
-                : "Note: Location columns not found in database. Saved without them. Please run the SQL migration."
-            )
-            // Retry without location columns
-            supabase.from('studios').upsert({
-              id: targetId,
-              name: studioName,
-              name_ar: studioNameAr,
-              category: studioCategory,
-              category_ar: studioCategoryAr,
-              desc: studioDesc,
-              desc_ar: studioDescAr,
-              price: Number(studioPrice),
-              capacity: Number(studioCapacity),
-              rating: editingStudio?.rating || 5.0,
-              images: finalImages,
-              amenities: parsedAmenities,
-              amenities_ar: parsedAmenitiesAr,
-              equipment: parsedEquipment,
-              equipment_ar: parsedEquipmentAr
-            }).then(({ error: retryErr }) => {
-              if (retryErr) {
-                console.error("Retry upsert error:", retryErr.message)
-                setStudios(studios)
-                saveStudios(studios)
-              }
-            })
-          } else {
-            toast.error(
-              language === 'ar' 
-                ? `فشل حفظ الاستوديو في قاعدة البيانات: ${error.message}` 
-                : `Failed to save studio in database: ${error.message}`
-            )
-            setStudios(studios)
-            saveStudios(studios)
-          }
-        } else {
-          toast.success(
-            language === 'ar'
-              ? "تم حفظ الاستوديو بنجاح في قاعدة البيانات!"
-              : "Studio saved successfully in the database!"
-          )
-        }
+        equipment_ar: parsedEquipmentAr
       })
+      if (error) {
+        toast.error(
+          language === 'ar'
+            ? `فشل حفظ الاستوديو في قاعدة البيانات: ${error.message}`
+            : `Failed to save studio in database: ${error.message}`
+        )
+        setStudios(previousStudios)
+      } else {
+        toast.success(language === 'ar' ? "تم حفظ الاستوديو بنجاح!" : "Studio saved successfully!")
+      }
     } else {
-      toast.success(
-        language === 'ar'
-          ? "تم حفظ الاستوديو محلياً بنجاح!"
-          : "Studio saved locally successfully!"
-      )
+      toast.error(language === 'ar' ? "فشل حفظ الاستوديو في قاعدة البيانات" : "Failed to save studio")
+      setStudios(previousStudios)
     }
-    setIsStudioModalOpen(false)
   }
 
   const getYearAndMonth = (dateStr?: string) => {
@@ -907,9 +941,14 @@ export default function Admin() {
     return { year: null, month: null }
   }
 
-  // Calculate dynamic monthly revenue for the chart
+  // Calculate dynamic monthly revenue for the chart across all booking types
   const getMonthlyRevenueData = () => {
-    if (bookings.length === 0) {
+    const allRevenueBookings = [
+      ...bookings,
+      ...equipmentBookings,
+      ...serviceBookings,
+    ]
+    if (allRevenueBookings.length === 0) {
       return [
         { month: language === 'ar' ? 'يناير' : 'Jan', pct: 40 },
         { month: language === 'ar' ? 'فبراير' : 'Feb', pct: 55 },
@@ -924,9 +963,9 @@ export default function Admin() {
       'Jan': 0, 'Feb': 0, 'Mar': 0, 'Apr': 0, 'May': 0, 'Jun': 0,
       'Jul': 0, 'Aug': 0, 'Sep': 0, 'Oct': 0, 'Nov': 0, 'Dec': 0
     }
-    
-    bookings.forEach(b => {
-      if (b.booking_date) {
+
+    allRevenueBookings.forEach(b => {
+      if (b.status !== 'Cancelled' && b.booking_date) {
         const dateObj = new Date(b.booking_date)
         const monthShort = dateObj.toLocaleString('en-US', { month: 'short' })
         if (monthlyMap[monthShort] !== undefined) {
@@ -1100,9 +1139,19 @@ export default function Admin() {
   const handleUpdateServiceBookingStatus = async (bookingId: string, newStatus: string) => {
     setServiceBookings(prev => prev.map(b => b.id === bookingId ? { ...b, status: newStatus } : b))
 
-    if (isSupabaseConfigured && supabase) {
+    const validStatuses = ['Pending', 'Confirmed', 'Cancelled', 'Completed'] as const
+    if (validStatuses.includes(newStatus as any)) {
+      const ok = await updateAdminBookingStatus('service', bookingId, newStatus as any)
+      if (ok) {
+        toast.success(language === 'ar' ? 'تم تحديث حالة حجز الخدمة بنجاح!' : 'Service booking status updated successfully!')
+        return
+      }
+    }
+
+    const sb = supabase
+    if (isSupabaseConfigured && sb) {
       try {
-        const { error } = await supabase
+        const { error } = await sb
           .from('booking_services')
           .update({ status: newStatus })
           .eq('id', bookingId)
@@ -1363,12 +1412,21 @@ export default function Admin() {
   )
 
   const handleUpdateEquipmentBookingStatus = async (bookingId: string, newStatus: string) => {
-    // Update local state first
     setEquipmentBookings(prev => prev.map(b => b.id === bookingId ? { ...b, status: newStatus } : b))
 
-    if (isSupabaseConfigured && supabase) {
+    const validStatuses = ['Pending', 'Confirmed', 'Cancelled', 'Completed'] as const
+    if (validStatuses.includes(newStatus as any)) {
+      const ok = await updateAdminBookingStatus('equipment', bookingId, newStatus as any)
+      if (ok) {
+        toast.success(language === 'ar' ? 'تم تحديث حالة الحجز بنجاح!' : 'Booking status updated successfully!')
+        return
+      }
+    }
+
+    const sb = supabase
+    if (isSupabaseConfigured && sb) {
       try {
-        const { error } = await supabase
+        const { error } = await sb
           .from('booking_equipment')
           .update({ status: newStatus })
           .eq('id', bookingId)

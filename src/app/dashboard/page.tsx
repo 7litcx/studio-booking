@@ -4,7 +4,20 @@ import { useState, useEffect } from 'react'
 import { motion } from 'framer-motion'
 import { Calendar, CreditCard, Heart, Bell, User, Clock, ArrowUpRight, Camera, Sparkles, FileText, Download } from 'lucide-react'
 import ProtectedRoute from '../../components/ProtectedRoute'
-import { getBookings, getUserBookings, Booking, getStudios, Studio, getEquipmentBookings, EquipmentBooking, getServiceBookings, ServiceBooking } from '../../lib/availability'
+import {
+  getBookings,
+  getUserBookings,
+  Booking,
+  getStudios,
+  Studio,
+  getEquipmentBookings,
+  EquipmentBooking,
+  getServiceBookings,
+  ServiceBooking,
+  getAuthHeaders,
+  getUserFavorites,
+  removeUserFavorite,
+} from '../../lib/availability'
 import { useAuth } from '../../lib/AuthContext'
 import { supabase, isSupabaseConfigured } from '../../lib/supabaseClient'
 import Link from 'next/link'
@@ -31,32 +44,14 @@ export default function Dashboard() {
   const [studios, setStudios] = useState<Studio[]>([])
   const [favorites, setFavorites] = useState<string[]>([])
 
-  const getVisitorId = () => {
-    if (typeof window === 'undefined') return 'server'
-    let vid = localStorage.getItem('booking_visitor_id')
-    if (!vid) {
-      vid = 'vis_' + Math.random().toString(36).substring(2, 15)
-      localStorage.setItem('booking_visitor_id', vid)
-    }
-    return vid
-  }
-
   const handleRemoveFavorite = async (studioId: string) => {
     const updated = favorites.filter(fid => fid !== studioId)
     setFavorites(updated)
     localStorage.setItem('saved_studios', JSON.stringify(updated))
     window.dispatchEvent(new Event('storage'))
 
-    if (isSupabaseConfigured && supabase) {
-      try {
-        await supabase
-          .from('favorites')
-          .delete()
-          .eq('studio_id', studioId)
-          .eq('visitor_id', getVisitorId())
-      } catch (err) {
-        console.warn("Failed to remove favorite from database:", err)
-      }
+    if (user) {
+      await removeUserFavorite(studioId)
     }
   }
 
@@ -180,9 +175,9 @@ export default function Dashboard() {
   useEffect(() => {
     loadAllBookingsData()
 
-    // Realtime subscriptions for status updates
-    if (isSupabaseConfigured && supabase) {
-      const channel = supabase
+    const sb = supabase
+    if (isSupabaseConfigured && sb) {
+      const channel = sb
         .channel('realtime:user_dashboard_bookings')
         .on('postgres_changes', { event: '*', schema: 'public', table: 'bookings' }, () => loadAllBookingsData())
         .on('postgres_changes', { event: '*', schema: 'public', table: 'booking_services' }, () => loadAllBookingsData())
@@ -190,7 +185,7 @@ export default function Dashboard() {
         .subscribe()
 
       return () => {
-        supabase.removeChannel(channel)
+        sb.removeChannel(channel)
       }
     }
   }, [user])
@@ -239,19 +234,11 @@ export default function Dashboard() {
         } catch (e) {}
       }
 
-      if (isSupabaseConfigured && supabase) {
-        try {
-          const { data, error } = await supabase
-            .from('favorites')
-            .select('studio_id')
-            .eq('visitor_id', getVisitorId())
-          if (data && !error) {
-            const dbFavs = data.map((f: any) => String(f.studio_id))
-            favList = Array.from(new Set([...favList, ...dbFavs]))
-            localStorage.setItem('saved_studios', JSON.stringify(favList))
-          }
-        } catch (err) {
-          console.warn("Could not load favorites from database:", err)
+      if (user) {
+        const dbFavs = await getUserFavorites()
+        if (dbFavs.length > 0) {
+          favList = Array.from(new Set([...favList, ...dbFavs]))
+          localStorage.setItem('saved_studios', JSON.stringify(favList))
         }
       }
       setFavorites(favList)
@@ -310,11 +297,14 @@ export default function Dashboard() {
         }
 
         if (!data) {
-          const res = await fetch(`/api/bookings/me`)
-          if (res.ok) {
-            const userBookings = await res.json()
-            const list = kind === 'service' ? userBookings.service : (kind === 'equipment' ? userBookings.equipment : userBookings.studio)
-            data = list.find((item: any) => String(item.id) === String(rawId))
+          const headers = await getAuthHeaders()
+          if (headers.Authorization) {
+            const res = await fetch('/api/bookings/me', { headers })
+            if (res.ok) {
+              const userBookings = await res.json()
+              const list = kind === 'service' ? userBookings.service : (kind === 'equipment' ? userBookings.equipment : userBookings.studio)
+              data = list.find((item: any) => String(item.id) === String(rawId))
+            }
           }
         }
 

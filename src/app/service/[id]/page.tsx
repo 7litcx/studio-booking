@@ -2,31 +2,30 @@
 
 import { useState, useEffect } from 'react'
 import { useParams, useRouter } from 'next/navigation'
-import { 
-  Star, 
-  ArrowLeft, 
-  Clock, 
-  ArrowRight, 
+import {
+  Star,
+  ArrowLeft,
+  Clock,
+  ArrowRight,
   Heart,
   Calendar,
   Zap,
   User,
   Phone,
   Mail,
-  Send,
   CheckCircle2,
   X
 } from 'lucide-react'
 import { motion, AnimatePresence } from 'framer-motion'
 import { Button } from '../../../components/ui/button'
 import { useLanguage } from '../../../lib/LanguageContext'
-import { 
-  getServices, 
-  ServiceItem, 
-  createServiceBooking, 
+import {
+  getServices,
+  ServiceItem,
   createAuthenticatedBookingDetails,
-  getServiceBookings, 
-  ServiceBooking 
+  getPublicServiceAvailability,
+  PublicServiceAvailabilitySlot,
+  submitPublicReview,
 } from '../../../lib/availability'
 import { supabase, isSupabaseConfigured } from '../../../lib/supabaseClient'
 import { useAuth } from '../../../lib/AuthContext'
@@ -74,7 +73,7 @@ export default function ServiceDetailsPage() {
   const [customerEmail, setCustomerEmail] = useState('')
   const [notes, setNotes] = useState('')
 
-  const [existingBookings, setExistingBookings] = useState<ServiceBooking[]>([])
+  const [existingBookings, setExistingBookings] = useState<PublicServiceAvailabilitySlot[]>([])
   const [isSubmittingBooking, setIsSubmittingBooking] = useState(false)
   const [confirmedBookingId, setConfirmedBookingId] = useState<string | null>(null)
   const [showSuccessModal, setShowSuccessModal] = useState(false)
@@ -110,20 +109,28 @@ export default function ServiceDetailsPage() {
         }
       }
 
-      // Check Favorites
-      const localFavorites = JSON.parse(localStorage.getItem('saved_services') || '[]')
-      let favorited = currentService ? localFavorites.includes(currentService.id) : false
+      // Check Favorites safely
+      let localFavorites: string[] = []
+      try {
+        const parsedFavs = JSON.parse(localStorage.getItem('saved_services') || '[]')
+        if (Array.isArray(parsedFavs)) localFavorites = parsedFavs
+      } catch {
+        localFavorites = []
+      }
+      const favorited = currentService ? localFavorites.includes(currentService.id) : false
       setIsFavorited(favorited)
 
-      // Fetch Bookings for Availability Check
-      const bList = await getServiceBookings()
+      // Fetch Bookings for Availability Check across all users
+      const targetId = currentService ? String(currentService.id) : serviceId
+      const bList = await getPublicServiceAvailability(targetId)
       setExistingBookings(bList)
 
       // Load Reviews
       let loadedReviews: Review[] = []
-      if (isSupabaseConfigured && supabase && currentService) {
+      const sb = supabase
+      if (isSupabaseConfigured && sb && currentService) {
         try {
-          const { data } = await supabase
+          const { data } = await sb
             .from('service_reviews')
             .select('*')
             .eq('service_id', currentService.id)
@@ -148,8 +155,12 @@ export default function ServiceDetailsPage() {
       if (localReviewsStr) {
         try {
           const parsed = JSON.parse(localReviewsStr)
-          loadedReviews = [...parsed, ...loadedReviews]
-        } catch (e) {}
+          if (Array.isArray(parsed)) {
+            loadedReviews = [...parsed, ...loadedReviews]
+          }
+        } catch {
+          // Ignore invalid localStorage entry
+        }
       }
 
       if (loadedReviews.length === 0) {
@@ -162,37 +173,41 @@ export default function ServiceDetailsPage() {
     loadData()
 
     // Realtime listener
-    if (isSupabaseConfigured && supabase) {
-      const channel = supabase
-        .channel('realtime_service_page_bookings')
+    const sb = supabase
+    if (isSupabaseConfigured && sb) {
+      const channel = sb
+        .channel(`realtime_service_page_bookings:${serviceId}`)
         .on('postgres_changes', { event: '*', schema: 'public', table: 'booking_services' }, async () => {
-          const fresh = await getServiceBookings()
+          const fresh = await getPublicServiceAvailability(serviceId)
           setExistingBookings(fresh)
         })
         .subscribe()
 
       return () => {
-        supabase.removeChannel(channel)
+        sb.removeChannel(channel)
       }
     }
   }, [serviceId])
 
   const handleToggleFavorite = () => {
     if (!serviceInfo) return
-    const localFavorites = JSON.parse(localStorage.getItem('saved_services') || '[]')
-    let nextFavorites: string[]
-    const nextState = !isFavorited
-    
-    if (localFavorites.includes(serviceInfo.id)) {
-      nextFavorites = localFavorites.filter((id: string) => id !== serviceInfo.id)
-    } else {
-      nextFavorites = [...localFavorites, serviceInfo.id]
+    let localFavorites: string[] = []
+    try {
+      const parsed = JSON.parse(localStorage.getItem('saved_services') || '[]')
+      if (Array.isArray(parsed)) localFavorites = parsed
+    } catch {
+      localFavorites = []
     }
+    const nextState = !isFavorited
+    const nextFavorites = localFavorites.includes(serviceInfo.id)
+      ? localFavorites.filter((fid: string) => fid !== serviceInfo.id)
+      : [...localFavorites, serviceInfo.id]
+
     localStorage.setItem('saved_services', JSON.stringify(nextFavorites))
     setIsFavorited(nextState)
 
     toast.success(
-      nextState 
+      nextState
         ? (isAr ? 'تم الحفظ في المفضلة!' : 'Saved to favorites!')
         : (isAr ? 'تمت الإزالة من المفضلة!' : 'Removed from favorites!')
     )
@@ -200,7 +215,7 @@ export default function ServiceDetailsPage() {
 
   const isSlotBooked = (slotName: string) => {
     if (!bookingDate || !serviceInfo) return false
-    return existingBookings.some(b => 
+    return existingBookings.some(b =>
       String(b.service_id) === String(serviceInfo.id) &&
       b.booking_date === bookingDate &&
       b.time_slot === slotName &&
@@ -238,7 +253,7 @@ export default function ServiceDetailsPage() {
       const titleAr = serviceInfo.titleAr || serviceInfo.title
       const titleEn = serviceInfo.title
 
-      const bookingPayload: ServiceBooking = {
+      const result = await createAuthenticatedBookingDetails('service', {
         service_id: String(serviceInfo.id),
         service_title: titleEn,
         service_title_ar: titleAr,
@@ -247,12 +262,10 @@ export default function ServiceDetailsPage() {
         customer_name: `${customerName} | ${customerPhone} ${notes ? `(${notes})` : ''}`,
         customer_email: customerEmail,
         total_price: serviceInfo.price,
-        status: 'Confirmed'
-      }
-
-      const result = await createAuthenticatedBookingDetails('service', bookingPayload)
+        status: 'Pending'
+      })
       if (!result.success) {
-        toast.error('error' in result ? result.error : 'Booking failed')
+        toast.error(result.error || 'Booking failed')
         return
       }
 
@@ -279,38 +292,53 @@ export default function ServiceDetailsPage() {
 
     setIsSubmittingReview(true)
 
-    const reviewObj: Review = {
-      id: 'rev_' + Date.now(),
-      service_id: String(serviceInfo.id),
-      author_name: newAuthor,
-      rating: newRating,
-      comment: newComment,
-      created_at: new Date().toISOString()
-    }
-
-    const localKey = `service_reviews_${serviceInfo.id}`
-    const localReviewsStr = localStorage.getItem(localKey)
-    const localReviews = localReviewsStr ? JSON.parse(localReviewsStr) : []
-    localStorage.setItem(localKey, JSON.stringify([reviewObj, ...localReviews]))
-
-    setReviews(prev => [reviewObj, ...prev])
-
-    if (isSupabaseConfigured && supabase) {
-      try {
-        await supabase.from('service_reviews').insert({
-          service_id: String(serviceInfo.id),
-          author_name: newAuthor,
+    try {
+      if (user) {
+        const res = await submitPublicReview({
+          target_type: 'service',
+          target_id: String(serviceInfo.id),
+          author_name: newAuthor.trim(),
           rating: newRating,
-          comment: newComment
+          comment: newComment.trim(),
         })
-      } catch (e) {}
-    }
+        if (res.success && res.review) {
+          setReviews(prev => [res.review, ...prev])
+          toast.success(isAr ? 'تم تقديم تقييمك بنجاح!' : 'Your review was submitted successfully!')
+          setNewAuthor('')
+          setNewRating(5)
+          setNewComment('')
+          return
+        }
+        toast.error(res.error || (isAr ? 'تعذر حفظ التقييم في قاعدة البيانات' : 'Could not save review'))
+        return
+      }
 
-    toast.success(isAr ? 'تم تقديم تقييمك بنجاح!' : 'Your review was submitted successfully!')
-    setNewAuthor('')
-    setNewRating(5)
-    setNewComment('')
-    setIsSubmittingReview(false)
+      const reviewObj: Review = {
+        id: 'rev_' + Date.now(),
+        service_id: String(serviceInfo.id),
+        author_name: newAuthor.trim(),
+        rating: newRating,
+        comment: newComment.trim(),
+        created_at: new Date().toISOString()
+      }
+
+      const localKey = `service_reviews_${serviceInfo.id}`
+      let localReviews: Review[] = []
+      try {
+        const parsed = JSON.parse(localStorage.getItem(localKey) || '[]')
+        if (Array.isArray(parsed)) localReviews = parsed
+      } catch {
+        localReviews = []
+      }
+      localStorage.setItem(localKey, JSON.stringify([reviewObj, ...localReviews]))
+      setReviews(prev => [reviewObj, ...prev])
+      toast.success(isAr ? 'تم حفظ التقييم محلياً (سجل الدخول للنشر العام)' : 'Review saved locally (sign in to publish)')
+      setNewAuthor('')
+      setNewRating(5)
+      setNewComment('')
+    } finally {
+      setIsSubmittingReview(false)
+    }
   }
 
   if (!serviceInfo) {
@@ -330,18 +358,16 @@ export default function ServiceDetailsPage() {
   const desc = isAr ? (serviceInfo.descAr || serviceInfo.desc) : serviceInfo.desc
   const priceLabel = isAr ? (serviceInfo.priceLabelAr || 'لكل جلسة') : (serviceInfo.priceLabel || 'Per session')
 
-  // Real Service Images
   const serviceImages = [serviceInfo.image].filter(Boolean) as string[]
-
   const currentDisplayImage = activeImage || serviceImages[0] || "https://images.unsplash.com/photo-1598488035139-bdbb2231ce04?q=80&w=2070&auto=format&fit=crop"
 
   return (
     <div className="pt-32 pb-32 min-h-screen bg-background text-foreground">
       <div className="container mx-auto px-6">
-        
+
         {/* Back Button */}
-        <button 
-          onClick={() => router.back()} 
+        <button
+          onClick={() => router.back()}
           className={`w-fit flex items-center gap-2 px-4 py-2 rounded-full border border-transparent hover:border-zinc-800 hover:bg-zinc-900/50 text-muted-foreground hover:text-white transition-all duration-300 group font-medium cursor-pointer mb-6 ${
             isAr ? '-mr-4' : '-ml-4'
           }`}
@@ -352,23 +378,22 @@ export default function ServiceDetailsPage() {
 
         {/* MAIN 2-COLUMN GRID matching Studio Details */}
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-16">
-          
+
           {/* LEFT COLUMN: Gallery Section with Real Service Image */}
           <div className="space-y-6">
             <div className="relative aspect-[4/3] rounded-3xl overflow-hidden border border-border">
-              <img 
-                src={currentDisplayImage} 
-                alt={title} 
+              <img
+                src={currentDisplayImage}
+                alt={title}
                 className="w-full h-full object-cover"
               />
             </div>
-            
-            {/* Show thumbnail selector only if the service has multiple actual images */}
+
             {serviceImages.length > 1 && (
               <div className="flex gap-4 overflow-x-auto pb-2 no-scrollbar">
                 {serviceImages.map((img, idx) => (
-                  <button 
-                    key={idx} 
+                  <button
+                    key={idx}
                     onClick={() => setActiveImage(img)}
                     className={`relative aspect-[4/3] w-24 rounded-lg overflow-hidden border-2 transition-all shrink-0 cursor-pointer ${
                       currentDisplayImage === img ? 'border-primary' : 'border-transparent'
@@ -383,7 +408,7 @@ export default function ServiceDetailsPage() {
 
           {/* RIGHT COLUMN: Details Section */}
           <div className="space-y-8">
-            
+
             {/* Title & Favorite Header */}
             <div className="flex flex-col md:flex-row justify-between items-start gap-4 pb-2">
               <div>
@@ -449,7 +474,7 @@ export default function ServiceDetailsPage() {
                   )}
                 </div>
               </div>
-              <Button 
+              <Button
                 onClick={() => setShowBookingModal(true)}
                 className="w-full md:w-auto bg-primary hover:bg-primary-velvet text-white rounded-full px-8 h-12 gap-2 font-semibold shadow-xl shadow-primary/20 cursor-pointer"
               >
@@ -468,22 +493,22 @@ export default function ServiceDetailsPage() {
             <Star className="w-8 h-8 text-primary fill-primary" />
             {isAr ? 'تقييمات وآراء العملاء' : 'User Reviews & Ratings'}
           </h2>
-          
+
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-16">
-            
+
             {/* Submit Review Form (1 Col) */}
             <div className="lg:col-span-1 p-8 rounded-3xl glass border border-border/80 space-y-6 self-start">
               <h3 className="text-xl font-cinematic font-bold text-foreground">
                 {isAr ? 'كتابة تقييم جديد' : 'Write a Review'}
               </h3>
-              
+
               <form onSubmit={handleSubmitReview} className="space-y-4">
                 <div className="space-y-2">
                   <label className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
                     {isAr ? 'اسمك الكريم' : 'Your Name'}
                   </label>
-                  <input 
-                    type="text" 
+                  <input
+                    type="text"
                     required
                     value={newAuthor}
                     onChange={e => setNewAuthor(e.target.value)}
@@ -491,7 +516,7 @@ export default function ServiceDetailsPage() {
                     placeholder={isAr ? 'مثال: محمد أحمد' : 'e.g. John Doe'}
                   />
                 </div>
-                
+
                 <div className="space-y-2">
                   <label className="text-xs font-bold uppercase tracking-wider text-muted-foreground block">
                     {isAr ? 'تقييمك بالنجوم' : 'Your Rating'}
@@ -504,21 +529,21 @@ export default function ServiceDetailsPage() {
                         onClick={() => setNewRating(star)}
                         className="p-1 hover:scale-110 transition-transform cursor-pointer"
                       >
-                        <Star 
+                        <Star
                           className={`w-6 h-6 transition-colors ${
                             star <= newRating ? 'text-primary fill-primary' : 'text-zinc-700'
-                          }`} 
+                          }`}
                         />
                       </button>
                     ))}
                   </div>
                 </div>
-                
+
                 <div className="space-y-2">
                   <label className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
                     {isAr ? 'رأيك وتجربتك بالتفصيل' : 'Your Review'}
                   </label>
-                  <textarea 
+                  <textarea
                     rows={4}
                     required
                     value={newComment}
@@ -527,7 +552,7 @@ export default function ServiceDetailsPage() {
                     placeholder={isAr ? 'شاركنا تفاصيل تجربتك الفنية مع هذه الخدمة...' : 'Share your experience with this service...'}
                   />
                 </div>
-                
+
                 <Button
                   type="submit"
                   disabled={isSubmittingReview}
@@ -537,7 +562,7 @@ export default function ServiceDetailsPage() {
                 </Button>
               </form>
             </div>
-            
+
             {/* Reviews List (2 Cols) */}
             <div className="lg:col-span-2 space-y-6">
               {reviews.length === 0 ? (
@@ -558,19 +583,19 @@ export default function ServiceDetailsPage() {
                           })}
                         </span>
                       </div>
-                      
+
                       <div className="flex gap-0.5">
                         {[1, 2, 3, 4, 5].map((star) => (
-                          <Star 
-                            key={star} 
+                          <Star
+                            key={star}
                             className={`w-4 h-4 ${
                               star <= rev.rating ? 'text-primary fill-primary' : 'text-zinc-700'
-                            }`} 
+                            }`}
                           />
                         ))}
                       </div>
                     </div>
-                    
+
                     <p className="text-muted-foreground text-sm leading-relaxed">{rev.comment}</p>
                   </div>
                 ))
@@ -590,7 +615,7 @@ export default function ServiceDetailsPage() {
               initial={{ opacity: 0, scale: 0.95, y: 20 }}
               animate={{ opacity: 1, scale: 1, y: 0 }}
               exit={{ opacity: 0, scale: 0.95, y: 20 }}
-              className="glass p-6 sm:p-8 rounded-3xl border border-primary/40 max-w-lg w-full space-y-6 relative bg-background/95 shadow-2xl max-h-[90vh] overflow-y-auto"
+              className="p-6 sm:p-8 rounded-3xl border border-primary/40 max-w-lg w-full space-y-6 relative bg-background text-foreground shadow-2xl max-h-[90vh] overflow-y-auto"
             >
               <div className="flex items-center justify-between border-b border-border/60 pb-4">
                 <div>
@@ -599,7 +624,7 @@ export default function ServiceDetailsPage() {
                   </span>
                   <h3 className="text-xl font-cinematic font-bold text-foreground">{title}</h3>
                 </div>
-                <button 
+                <button
                   onClick={() => setShowBookingModal(false)}
                   className="p-2 rounded-full hover:bg-foreground/10 text-muted-foreground hover:text-foreground transition-colors cursor-pointer"
                 >
@@ -608,14 +633,14 @@ export default function ServiceDetailsPage() {
               </div>
 
               <form onSubmit={handleBookingSubmit} className="space-y-5">
-                
+
                 {/* STEP 1: DATE PICKER */}
                 <div className="space-y-2">
                   <label className="text-xs font-bold text-muted-foreground uppercase tracking-wider flex items-center gap-1.5">
                     <Calendar className="w-4 h-4 text-primary" />
                     {isAr ? '1. اختر تاريخ الجلسة:' : '1. Select Service Date:'}
                   </label>
-                  <input 
+                  <input
                     type="date"
                     required
                     min={new Date().toISOString().split('T')[0]}
@@ -631,7 +656,7 @@ export default function ServiceDetailsPage() {
                     <Clock className="w-4 h-4 text-primary" />
                     {isAr ? '2. اختر الوقت المفضل:' : '2. Select Preferred Time Slot:'}
                   </label>
-                  
+
                   {serviceInfo.availableSlots && serviceInfo.availableSlots.length > 0 ? (
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                       {serviceInfo.availableSlots.map((slot, sIdx) => {
@@ -680,7 +705,7 @@ export default function ServiceDetailsPage() {
 
                   <div className="relative">
                     <User className="w-4 h-4 absolute top-3.5 text-muted-foreground ltr:left-3.5 rtl:right-3.5" />
-                    <input 
+                    <input
                       type="text"
                       required
                       placeholder={isAr ? 'الاسم الكامل' : 'Full Name'}
@@ -692,7 +717,7 @@ export default function ServiceDetailsPage() {
 
                   <div className="relative">
                     <Phone className="w-4 h-4 absolute top-3.5 text-muted-foreground ltr:left-3.5 rtl:right-3.5" />
-                    <input 
+                    <input
                       type="tel"
                       required
                       placeholder={isAr ? 'رقم الجوال (مثال: 0550000000)' : 'Phone Number'}
@@ -704,7 +729,7 @@ export default function ServiceDetailsPage() {
 
                   <div className="relative">
                     <Mail className="w-4 h-4 absolute top-3.5 text-muted-foreground ltr:left-3.5 rtl:right-3.5" />
-                    <input 
+                    <input
                       type="email"
                       required
                       placeholder={isAr ? 'البريد الإلكتروني' : 'Email Address'}
@@ -714,7 +739,7 @@ export default function ServiceDetailsPage() {
                     />
                   </div>
 
-                  <input 
+                  <input
                     type="text"
                     placeholder={isAr ? 'ملاحظات أو متطلبات خاصة (اختياري)' : 'Special requirements (optional)'}
                     value={notes}
@@ -751,7 +776,7 @@ export default function ServiceDetailsPage() {
               initial={{ opacity: 0, scale: 0.9, y: 20 }}
               animate={{ opacity: 1, scale: 1, y: 0 }}
               exit={{ opacity: 0, scale: 0.9, y: 20 }}
-              className="glass p-6 sm:p-8 rounded-3xl border border-primary/40 max-w-md w-full text-center space-y-6 relative overflow-hidden bg-background/95 shadow-2xl max-h-[90vh] overflow-y-auto"
+              className="p-6 sm:p-8 rounded-3xl border border-primary/40 max-w-md w-full text-center space-y-6 relative overflow-hidden bg-background text-foreground shadow-2xl max-h-[90vh] overflow-y-auto"
             >
               <div className="w-16 h-16 rounded-full bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 flex items-center justify-center mx-auto shadow-lg shadow-emerald-500/20">
                 <CheckCircle2 className="w-10 h-10" />
@@ -789,20 +814,20 @@ export default function ServiceDetailsPage() {
                   {isAr ? 'لوحة التحكم' : 'Dashboard'}
                 </Button>
 
-                  <Button
-                    onClick={() => {
-                      setShowSuccessModal(false)
-                      router.push('/')
-                    }}
-                    className="flex-1 bg-primary hover:bg-primary-velvet text-white rounded-full h-11 text-xs font-semibold cursor-pointer"
-                  >
-                    {isAr ? 'الصفحة الرئيسية' : 'Home'}
-                  </Button>
-                </div>
-              </motion.div>
-            </div>
-          )}
-        </AnimatePresence>
+                <Button
+                  onClick={() => {
+                    setShowSuccessModal(false)
+                    router.push('/')
+                  }}
+                  className="flex-1 bg-primary hover:bg-primary-velvet text-white rounded-full h-11 text-xs font-semibold cursor-pointer"
+                >
+                  {isAr ? 'الصفحة الرئيسية' : 'Home'}
+                </Button>
+              </div>
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
 
     </div>
   )

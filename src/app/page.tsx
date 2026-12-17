@@ -4,7 +4,6 @@ import Hero from '../sections/Hero'
 import HowItWorks from '../sections/HowItWorks'
 import Services from '../sections/Services'
 import FeaturedStudios from '../sections/FeaturedStudios'
-import Categories from '../sections/Categories'
 import Equipment from '../sections/Equipment'
 import WhyChooseUs from '../sections/WhyChooseUs'
 import Pricing from '../sections/Pricing'
@@ -18,7 +17,6 @@ export default function Home() {
       <HowItWorks />
       <Services />
       <FeaturedStudios />
-      <Categories />
       <Equipment />
       <WhyChooseUs />
       <Pricing />

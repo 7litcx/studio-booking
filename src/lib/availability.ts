@@ -70,12 +70,9 @@ export interface DateAvailability {
   blockedSlots?: string[]
 }
 
-export const formatDate = (d: Date): string => {
-  const year = d.getFullYear()
-  const month = String(d.getMonth() + 1).padStart(2, '0')
-  const day = String(d.getDate()).padStart(2, '0')
-  return `${year}-${month}-${day}`
-}
+import { formatDate, hasIntervalOverlap, hasDateRangeOverlap } from './dateOverlap.ts'
+
+export { formatDate, hasIntervalOverlap, hasDateRangeOverlap }
 
 // STUDIOS
 export const getStudios = async (): Promise<Studio[]> => {
@@ -88,7 +85,7 @@ export const getStudioById = async (id: string): Promise<Studio | null> => {
   return res.data
 }
 
-async function getAuthHeaders(): Promise<HeadersInit> {
+export const getAuthHeaders = async (): Promise<Record<string, string>> => {
   const headers: Record<string, string> = { 'Content-Type': 'application/json' }
   if (supabase) {
     const { data: { session } } = await supabase.auth.getSession()
@@ -97,6 +94,242 @@ async function getAuthHeaders(): Promise<HeadersInit> {
     }
   }
   return headers
+}
+
+export interface PublicStudioAvailabilitySlot {
+  studio_id: string
+  booking_date: string
+  start_time: string
+  end_time: string
+  time_slots?: string[]
+  status: string
+}
+
+export interface MaintenancePeriod {
+  start_date: string
+  end_date: string
+  reason?: string
+}
+
+export const getPublicStudioAvailability = async (
+  studioId: string,
+  date?: string
+): Promise<{ bookings: PublicStudioAvailabilitySlot[]; maintenance_periods: MaintenancePeriod[] }> => {
+  try {
+    const qs = new URLSearchParams({ studio_id: studioId })
+    if (date) qs.set('date', date)
+    const res = await fetch(`/api/availability/studio?${qs.toString()}`)
+    if (res.ok) {
+      const data = await res.json()
+      return {
+        bookings: Array.isArray(data.bookings) ? data.bookings : [],
+        maintenance_periods: Array.isArray(data.maintenance_periods) ? data.maintenance_periods : [],
+      }
+    }
+  } catch (e) {
+    console.error('getPublicStudioAvailability error:', e)
+  }
+  return { bookings: [], maintenance_periods: [] }
+}
+
+export interface PublicServiceAvailabilitySlot {
+  service_id: string
+  booking_date: string
+  time_slot: string
+  status: string
+}
+
+export const getPublicServiceAvailability = async (
+  serviceId: string,
+  date?: string
+): Promise<PublicServiceAvailabilitySlot[]> => {
+  try {
+    const qs = new URLSearchParams({ service_id: serviceId })
+    if (date) qs.set('date', date)
+    const res = await fetch(`/api/availability/service?${qs.toString()}`)
+    if (res.ok) {
+      const data = await res.json()
+      return Array.isArray(data.bookings) ? data.bookings : []
+    }
+  } catch (e) {
+    console.error('getPublicServiceAvailability error:', e)
+  }
+  return []
+}
+
+export interface PublicEquipmentAvailabilitySlot {
+  equipment_ids: string[]
+  booking_date: string
+  end_date: string
+  start_time: string
+  end_time: string
+  status: string
+}
+
+export const getPublicEquipmentAvailability = async (
+  startDate?: string,
+  endDate?: string
+): Promise<PublicEquipmentAvailabilitySlot[]> => {
+  try {
+    const qs = new URLSearchParams()
+    if (startDate) qs.set('start_date', startDate)
+    if (endDate) qs.set('end_date', endDate)
+    const query = qs.toString()
+    const res = await fetch(`/api/availability/equipment${query ? `?${query}` : ''}`)
+    if (res.ok) {
+      const data = await res.json()
+      return Array.isArray(data.bookings) ? data.bookings : []
+    }
+  } catch (e) {
+    console.error('getPublicEquipmentAvailability error:', e)
+  }
+  return []
+}
+
+export interface CouponValidationResponse {
+  valid: boolean
+  error?: string
+  code?: string
+  discount_type?: 'percentage' | 'fixed'
+  discount_value?: number
+  discount_amount?: number
+  final_total?: number
+}
+
+export const validateCouponCode = async (code: string, subtotal: number): Promise<CouponValidationResponse> => {
+  try {
+    const res = await fetch('/api/coupons/validate', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ code, subtotal }),
+    })
+    const data = await res.json().catch(() => ({}))
+    if (!res.ok || !data.valid) {
+      return { valid: false, error: data.error || 'Invalid coupon code.' }
+    }
+    return data
+  } catch {
+    return { valid: false, error: 'Could not validate coupon.' }
+  }
+}
+
+export const getUserFavorites = async (): Promise<string[]> => {
+  try {
+    const headers = await getAuthHeaders()
+    if (!headers.Authorization) return []
+    const res = await fetch('/api/favorites', { headers })
+    if (res.ok) {
+      const data = await res.json()
+      return Array.isArray(data.favorites) ? data.favorites : []
+    }
+  } catch (e) {
+    console.error('getUserFavorites error:', e)
+  }
+  return []
+}
+
+export const addUserFavorite = async (studioId: string): Promise<boolean> => {
+  try {
+    const headers = await getAuthHeaders()
+    if (!headers.Authorization) return false
+    const res = await fetch('/api/favorites', {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ studio_id: studioId }),
+    })
+    return res.ok
+  } catch {
+    return false
+  }
+}
+
+export const removeUserFavorite = async (studioId: string): Promise<boolean> => {
+  try {
+    const headers = await getAuthHeaders()
+    if (!headers.Authorization) return false
+    const res = await fetch(`/api/favorites?studio_id=${encodeURIComponent(studioId)}`, {
+      method: 'DELETE',
+      headers,
+    })
+    return res.ok
+  } catch {
+    return false
+  }
+}
+
+export const submitPublicReview = async (payload: {
+  target_type: 'studio' | 'service'
+  target_id: string
+  author_name: string
+  rating: number
+  comment: string
+}): Promise<{ success: boolean; review?: any; error?: string }> => {
+  try {
+    const headers = await getAuthHeaders()
+    if (!headers.Authorization) {
+      return { success: false, error: 'Sign in is required to submit a review.' }
+    }
+    const res = await fetch('/api/reviews', {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(payload),
+    })
+    const data = await res.json().catch(() => ({}))
+    if (!res.ok) {
+      return { success: false, error: data.error || 'Could not save review.' }
+    }
+    return { success: true, review: data.review }
+  } catch {
+    return { success: false, error: 'Network error submitting review.' }
+  }
+}
+
+export const deleteCouponById = async (id: string): Promise<boolean> => {
+  try {
+    const headers = await getAuthHeaders()
+    const res = await fetch(`/api/admin/coupons?id=${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+      headers,
+    })
+    return res.ok
+  } catch {
+    return false
+  }
+}
+
+export const getAdminBookings = async (): Promise<{
+  studio: StudioBooking[]
+  service: ServiceBooking[]
+  equipment: EquipmentBooking[]
+}> => {
+  try {
+    const headers = await getAuthHeaders()
+    const res = await fetch('/api/admin/bookings', { headers })
+    if (res.ok) {
+      return await res.json()
+    }
+  } catch (e) {
+    console.error('getAdminBookings error:', e)
+  }
+  return { studio: [], service: [], equipment: [] }
+}
+
+export const updateAdminBookingStatus = async (
+  kind: 'studio' | 'service' | 'equipment',
+  id: string,
+  status: 'Pending' | 'Confirmed' | 'Cancelled' | 'Completed'
+): Promise<boolean> => {
+  try {
+    const headers = await getAuthHeaders()
+    const res = await fetch('/api/admin/bookings', {
+      method: 'PATCH',
+      headers,
+      body: JSON.stringify({ kind, id, status }),
+    })
+    return res.ok
+  } catch {
+    return false
+  }
 }
 
 export const saveStudio = async (studio: Studio): Promise<boolean> => {
@@ -314,41 +547,7 @@ export const saveCoupon = async (coupon: Coupon): Promise<boolean> => {
   return false
 }
 
-// AVAILABILITY & OVERLAP HELPERS
-/**
- * Strict half-open interval overlap check: [startA, endA) and [startB, endB).
- * Ensures time normalization (padStart(5, '0')).
- */
-export function hasIntervalOverlap(
-  startA: string,
-  endA: string,
-  startB: string,
-  endB: string
-): boolean {
-  if (!startA || !endA || !startB || !endB) return false
-  const sA = startA.padStart(5, '0')
-  const eA = endA.padStart(5, '0')
-  const sB = startB.padStart(5, '0')
-  const eB = endB.padStart(5, '0')
-  return sA < eB && eA > sB
-}
-
-/**
- * Closed date range overlap check: [startA, endA] and [startB, endB] inclusive.
- */
-export function hasDateRangeOverlap(
-  startA: string,
-  endA: string,
-  startB: string,
-  endB: string
-): boolean {
-  if (!startA || !startB) return false
-  const sA = startA.split('T')[0].split(' ')[0]
-  const eA = (endA || startA).split('T')[0].split(' ')[0]
-  const sB = startB.split('T')[0].split(' ')[0]
-  const eB = (endB || startB).split('T')[0].split(' ')[0]
-  return sA <= eB && eA >= sB
-}
+// AVAILABILITY & OVERLAP HELPERS are imported and re-exported from ./dateOverlap.ts
 
 // BOOKINGS
 export const getUserBookings = async (): Promise<{ studio: StudioBooking[]; service: ServiceBooking[]; equipment: EquipmentBooking[] }> => {
@@ -379,8 +578,18 @@ export const checkStudioAvailability = async (
   startTime: string,
   endTime: string
 ): Promise<boolean> => {
+  if (typeof window !== 'undefined') {
+    const { bookings } = await getPublicStudioAvailability(studioId, date)
+    const conflicts = bookings.filter(b =>
+      String(b.studio_id) === String(studioId) &&
+      b.booking_date === date &&
+      b.status !== 'Cancelled' &&
+      hasIntervalOverlap(startTime, endTime, b.start_time || '', b.end_time || '')
+    )
+    return conflicts.length === 0
+  }
   const bookings = await getBookings()
-  const conflicts = bookings.filter(b => 
+  const conflicts = bookings.filter(b =>
     String(b.studio_id) === String(studioId) &&
     b.booking_date === date &&
     b.status !== 'Cancelled' &&
@@ -434,7 +643,9 @@ export const checkEquipmentItemAvailability = async (
     }
   }
 
-  const existingBookings = await getEquipmentBookings()
+  const existingBookings = typeof window !== 'undefined'
+    ? await getPublicEquipmentAvailability(startDate, endDate || startDate)
+    : await getEquipmentBookings()
   let bookedQuantity = 0
 
   for (const b of existingBookings) {
@@ -465,7 +676,9 @@ export const getAvailableEquipment = async (
   const allEquipment = await getEquipment()
   if (!startDate) return allEquipment
 
-  const existingBookings = await getEquipmentBookings()
+  const existingBookings = typeof window !== 'undefined'
+    ? await getPublicEquipmentAvailability(startDate, endDate || startDate)
+    : await getEquipmentBookings()
   const result: EquipmentItem[] = []
 
   for (const item of allEquipment) {

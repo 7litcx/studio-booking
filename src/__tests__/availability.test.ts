@@ -1,5 +1,11 @@
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
+import { encrypt, decrypt } from '../lib/encryption.ts'
+import { escapeHtml, sanitizeInput, sanitizeObject } from '../lib/sanitize.ts'
+import { getSecureCookieOptions, serializeSecureCookie } from '../lib/cookies.ts'
+import { generateInvoicePdf, generateArabicInvoicePdf } from '../lib/pdfGenerator.ts'
+import { RateLimitMiddleware } from '../backend/middlewares/rateLimit.middleware.ts'
+import { hasIntervalOverlap, hasDateRangeOverlap } from '../lib/dateOverlap.ts'
 
 // Pure mathematical & domain helper functions for studio booking logic
 export function checkSlotOverlap(
@@ -293,6 +299,157 @@ describe('Availability & Pricing Domain Logic Unit Tests', () => {
     it('formats double-digit month and day correctly', () => {
       const date = new Date(2026, 11, 25) // December 25
       assert.strictEqual(formatDate(date), '2026-12-25')
+    })
+  })
+
+  describe('7. Security: AES-256-GCM Encryption & Decryption', () => {
+    it('encrypts and decrypts sensitive strings with high fidelity', () => {
+      const sensitivePhone = '+966501234567'
+      const encrypted = encrypt(sensitivePhone)
+      assert.notStrictEqual(encrypted, sensitivePhone)
+      assert.ok(encrypted.includes(':'))
+      
+      const decrypted = decrypt(encrypted)
+      assert.strictEqual(decrypted, sensitivePhone)
+    })
+
+    it('rejects tampered ciphertext with authentication tag failure', () => {
+      const original = 'secret_session_token_12345'
+      const encrypted = encrypt(original)
+      const parts = encrypted.split(':')
+      // Tamper with the ciphertext
+      const tampered = `${parts[0]}:${parts[1]}:deadbeef${parts[2].slice(8)}`
+      assert.throws(() => decrypt(tampered))
+    })
+  })
+
+  describe('8. Security: HTML Escaping & Input Sanitization', () => {
+    it('escapes XSS payloads containing script tags and HTML entities', () => {
+      const xssPayload = '<script>alert("xss")</script>'
+      const escaped = escapeHtml(xssPayload)
+      assert.strictEqual(escaped, '&lt;script&gt;alert(&quot;xss&quot;)&lt;&#x2F;script&gt;')
+    })
+
+    it('strips null bytes and control characters from untrusted user input', () => {
+      const dirtyInput = 'Customer\0Name\x08With\x1FControlChars  '
+      const cleaned = sanitizeInput(dirtyInput)
+      assert.strictEqual(cleaned, 'CustomerNameWithControlChars')
+    })
+
+    it('recursively cleans objects and arrays', () => {
+      const dirtyData = {
+        name: ' User\0Name ',
+        items: [' <test> ', 'item2\0'],
+      }
+      const cleaned = sanitizeObject(dirtyData)
+      assert.strictEqual(cleaned.name, 'UserName')
+      assert.strictEqual(cleaned.items[0], '<test>')
+      assert.strictEqual(cleaned.items[1], 'item2')
+    })
+  })
+
+  describe('9. Security: Secure Session Cookie Serialization', () => {
+    it('generates secure cookie headers with HttpOnly, Secure, SameSite, and Path', () => {
+      const options = getSecureCookieOptions({
+        name: 'auth-token',
+        value: 'mock_jwt_token',
+        secure: true,
+        httpOnly: true,
+        sameSite: 'lax',
+      })
+      const serialized = serializeSecureCookie(options)
+      assert.ok(serialized.includes('HttpOnly'))
+      assert.ok(serialized.includes('Secure'))
+      assert.ok(serialized.includes('SameSite=Lax'))
+      assert.ok(serialized.includes('Path=/'))
+    })
+  })
+
+  describe('10. Security: Bot Honeypot Protection', () => {
+    it('detects and flags automated bot submissions containing hidden honeypot fields', () => {
+      assert.strictEqual(RateLimitMiddleware.checkHoneypot({ bot_check: 'spam_value' }), true)
+      assert.strictEqual(RateLimitMiddleware.checkHoneypot({ hp_trap: 'http://spam.org' }), true)
+      assert.strictEqual(RateLimitMiddleware.checkHoneypot({ website_url_hp: 'seo-booster' }), true)
+    })
+
+    it('allows legitimate submissions where honeypot fields are empty or missing', () => {
+      assert.strictEqual(RateLimitMiddleware.checkHoneypot({ bot_check: '' }), false)
+      assert.strictEqual(RateLimitMiddleware.checkHoneypot({ customer_name: 'Ahmed', email: 'ahmed@example.com' }), false)
+      assert.strictEqual(RateLimitMiddleware.checkHoneypot(null), false)
+    })
+  })
+
+  describe('11. Security: PDF Generation String Escaping', () => {
+    it('escapes PDF string literal delimiters in customer and item names', () => {
+      const buffer = generateInvoicePdf({
+        id: 'INV-1234',
+        customerName: 'Ahmed (VIP) \\ Test',
+        customerEmail: 'ahmed@example.com',
+        bookingDate: '2026-12-20',
+        items: [{ desc: 'Studio (Main \\ A)', qty: '2 Hours', unitPrice: 150, total: 300 }],
+        subtotal: 300,
+        totalPrice: 300,
+        status: 'Confirmed',
+        created_at: '2026-12-15T00:00:00Z',
+      })
+      const pdfText = buffer.toString('utf-8')
+      assert.ok(pdfText.includes('Ahmed \\(VIP\\) \\\\ Test'))
+      assert.ok(pdfText.includes('Studio \\(Main \\\\ A\\)'))
+    })
+
+    it('generates a valid Arabic PDF invoice buffer without throwing', async () => {
+      const buffer = await generateArabicInvoicePdf({
+        id: 'INV-AR-999',
+        customerName: 'محمد العتيبي',
+        customerEmail: 'mohammed@example.com',
+        bookingDate: '2026-12-28',
+        timeDetails: '10:00 - 12:00',
+        items: [{ desc: 'استوديو لوميرا الرئيسي', qty: 'ساعتان', unitPrice: 150, total: 300 }],
+        subtotal: 300,
+        totalPrice: 300,
+        status: 'Confirmed',
+        created_at: '2026-12-16T00:00:00Z',
+      })
+      assert.ok(Buffer.isBuffer(buffer))
+      assert.ok(buffer.length > 500)
+      assert.strictEqual(buffer.subarray(0, 5).toString('utf-8'), '%PDF-')
+    })
+  })
+
+  describe('12. Production Overlap Helpers (hasIntervalOverlap & hasDateRangeOverlap)', () => {
+    it('normalizes single-digit hours like 9:00 vs 09:00 correctly', () => {
+      assert.strictEqual(hasIntervalOverlap('9:00', '11:00', '10:00', '12:00'), true)
+      assert.strictEqual(hasIntervalOverlap('9:00', '11:00', '11:00', '13:00'), false)
+    })
+
+    it('handles missing or empty intervals safely without false positives', () => {
+      assert.strictEqual(hasIntervalOverlap('', '12:00', '10:00', '12:00'), false)
+      assert.strictEqual(hasIntervalOverlap('10:00', '', '10:00', '12:00'), false)
+    })
+
+    it('detects closed multi-day equipment range overlaps including shared boundary day', () => {
+      // [Dec 20, Dec 22] and [Dec 22, Dec 24] share Dec 22 -> Overlap
+      assert.strictEqual(hasDateRangeOverlap('2026-12-20', '2026-12-22', '2026-12-22', '2026-12-24'), true)
+      // [Dec 20, Dec 22] and [Dec 23, Dec 25] -> No overlap
+      assert.strictEqual(hasDateRangeOverlap('2026-12-20', '2026-12-22', '2026-12-23', '2026-12-25'), false)
+      // Normalizes timestamps properly
+      assert.strictEqual(
+        hasDateRangeOverlap('2026-12-20T09:00:00Z', '2026-12-21T17:00:00Z', '2026-12-21', '2026-12-23'),
+        true
+      )
+    })
+  })
+
+  describe('13. Rate Limiting Enforcement', () => {
+    it('allows requests up to the configured limit and blocks overflow within the window', () => {
+      const key = `unit-rate-test-${Date.now()}`
+      for (let i = 0; i < 3; i++) {
+        const res = RateLimitMiddleware.checkRateLimit(key, 3, 60_000)
+        assert.strictEqual(res.allowed, true)
+      }
+      const blocked = RateLimitMiddleware.checkRateLimit(key, 3, 60_000)
+      assert.strictEqual(blocked.allowed, false)
+      assert.ok(blocked.error && blocked.error.length > 0)
     })
   })
 })

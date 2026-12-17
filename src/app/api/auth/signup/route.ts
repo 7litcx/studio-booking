@@ -2,15 +2,27 @@ import { NextResponse } from 'next/server'
 import { z } from 'zod'
 import { supabaseAdmin } from '@/lib/supabaseAdmin'
 import { RateLimitMiddleware } from '@/backend/middlewares/rateLimit.middleware'
+import { sanitizeInput } from '@/lib/sanitize'
 
 const signupSchema = z.object({
-  name: z.string().min(2, 'Name must be at least 2 characters'),
-  email: z.string().email('Invalid email address'),
-  password: z.string().min(6, 'Password must be at least 6 characters'),
+  name: z.string().min(2, 'Name must be at least 2 characters').max(100, 'Name cannot exceed 100 characters'),
+  email: z.string().email('Invalid email address').max(255),
+  password: z
+    .string()
+    .min(8, 'Password must be at least 8 characters')
+    .regex(/[A-Za-z]/, 'Password must contain at least one letter')
+    .regex(/[0-9]/, 'Password must contain at least one number'),
+  bot_check: z.string().optional(),
 })
 
 export async function POST(request: Request) {
   const body = await request.json().catch(() => null)
+
+  // Bot honeypot check
+  if (RateLimitMiddleware.checkHoneypot(body)) {
+    return NextResponse.json({ error: 'Invalid submission.' }, { status: 400 })
+  }
+
   const parsed = signupSchema.safeParse(body)
   if (!parsed.success) {
     const errorMsg = parsed.error.issues[0]?.message || 'Invalid registration details.'
@@ -18,6 +30,7 @@ export async function POST(request: Request) {
   }
 
   const { name, email, password } = parsed.data
+  const sanitizedName = sanitizeInput(name)
 
   const forwardedFor = request.headers.get('x-forwarded-for')
   const clientAddress = forwardedFor?.split(',')[0]?.trim() || email
@@ -28,7 +41,7 @@ export async function POST(request: Request) {
 
   // 1. Direct RPC registration (bypasses SMTP rate limits and auto-confirms email)
   const { data: rpcRes, error: rpcErr } = await supabaseAdmin.rpc('register_user_direct', {
-    p_name: name,
+    p_name: sanitizedName,
     p_email: email,
     p_password: password
   })
@@ -44,7 +57,7 @@ export async function POST(request: Request) {
   const { data: clientData, error: clientError } = await supabaseAdmin.auth.signUp({
     email,
     password,
-    options: { data: { full_name: name } },
+    options: { data: { full_name: sanitizedName } },
   })
 
   if (clientError) {

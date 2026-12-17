@@ -70,9 +70,6 @@ export default function Testimonials() {
           viewport={{ once: true }}
           transition={{ duration: 0.6 }}
         >
-          <span className="text-primary font-cinematic uppercase tracking-widest text-sm font-semibold mb-2 block">
-            {t('test.badge')}
-          </span>
           <h2 className="text-4xl md:text-5xl font-cinematic font-bold mb-4">{t('test.title')}</h2>
           <p className="text-muted-foreground text-lg max-w-2xl mx-auto">
             {t('test.desc')}

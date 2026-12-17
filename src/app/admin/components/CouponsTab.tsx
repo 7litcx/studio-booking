@@ -5,7 +5,7 @@ import { Plus, Trash2, Ticket } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { toast } from 'sonner'
 import type { Coupon } from '@/lib/availability'
-import { saveCoupon } from '@/lib/availability'
+import { saveCoupon, deleteCouponById } from '@/lib/availability'
 
 interface CouponsTabProps {
   coupons: Coupon[]
@@ -28,7 +28,6 @@ export default function CouponsTab({ coupons, setCoupons, language }: CouponsTab
     }
 
     const newCoupon: Coupon = {
-      id: 'c_' + Date.now(),
       code: code.trim().toUpperCase(),
       discount: Number(discount),
       type,
@@ -37,7 +36,7 @@ export default function CouponsTab({ coupons, setCoupons, language }: CouponsTab
 
     const success = await saveCoupon(newCoupon)
     if (success) {
-      setCoupons(prev => [newCoupon, ...prev])
+      setCoupons(prev => [{ ...newCoupon, id: newCoupon.code }, ...prev])
       setCode('')
       setDiscount('')
       setIsAdding(false)
@@ -59,16 +58,15 @@ export default function CouponsTab({ coupons, setCoupons, language }: CouponsTab
     }
   }
 
-  const handleDeleteCoupon = async (id: string) => {
-    try {
-      const res = await fetch(`/api/admin/coupons?id=${encodeURIComponent(id)}`, { method: 'DELETE' })
-      if (res.ok) {
-        setCoupons(prev => prev.filter(c => c.id !== id))
-        toast.success(isAr ? 'تم حذف الكوبون' : 'Coupon deleted')
-        return
-      }
-    } catch (e) {}
-    setCoupons(prev => prev.filter(c => c.id !== id))
+  const handleDeleteCoupon = async (id?: string) => {
+    if (!id) return
+    const ok = await deleteCouponById(id)
+    if (ok) {
+      setCoupons(prev => prev.filter(c => c.id !== id))
+      toast.success(isAr ? 'تم حذف الكوبون' : 'Coupon deleted')
+    } else {
+      toast.error(isAr ? 'تعذر حذف الكوبون' : 'Failed to delete coupon')
+    }
   }
 
   return (

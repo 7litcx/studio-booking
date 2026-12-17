@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server'
 import { supabaseAdmin } from '@/lib/supabaseAdmin'
 import { getBearerToken, verifySession } from '@/lib/serverAuth'
 import { generateInvoicePdf, generateArabicInvoicePdf } from '@/lib/pdfGenerator'
+import { sanitizeInput } from '@/lib/sanitize'
 
 function calculateDurationHours(startTime?: string, endTime?: string, timeSlots?: string[]): number {
   if (timeSlots && Array.isArray(timeSlots) && timeSlots.length > 0) {
@@ -182,18 +183,22 @@ export async function GET(req: Request) {
       return NextResponse.json({ error: 'Invoice not found.' }, { status: 404 })
     }
 
-    // Authorization Check: Must match invoice_token OR be authenticated owner/admin/customer
+    // Authorization Check: Must match invoice_token OR be authenticated owner/admin
     const tokenMatches = Boolean(tokenParam && dbInvoiceToken && tokenParam === dbInvoiceToken)
     const isOwner = Boolean(session && (
       (dbUserId && session.userId === dbUserId) ||
       (invoiceData.customerEmail && session.userEmail?.toLowerCase() === invoiceData.customerEmail?.toLowerCase()) ||
-      session.isAdmin ||
-      Boolean(session.userId)
+      session.isAdmin
     ))
 
     if (!tokenMatches && !isOwner) {
       return NextResponse.json({ error: 'Access denied. Invalid invoice token or session.' }, { status: 403 })
     }
+
+    // Sanitize output text fields before generating PDF
+    invoiceData.customerName = sanitizeInput(invoiceData.customerName)
+    invoiceData.customerEmail = sanitizeInput(invoiceData.customerEmail)
+    invoiceData.customerPhone = sanitizeInput(invoiceData.customerPhone)
 
     const lang = (searchParams.get('lang') || 'en').toLowerCase()
 

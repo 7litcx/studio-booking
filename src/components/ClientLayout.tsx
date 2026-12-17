@@ -50,13 +50,15 @@ export default function ClientLayout({ children }: { children: React.ReactNode }
     }
   }, [pathname])
 
+  const hideChrome = pathname === '/login'
+
   return (
     <div className="flex flex-col min-h-screen bg-background text-foreground selection:bg-primary/30">
-      <Navbar />
+      {!hideChrome && <Navbar />}
       <main className="flex-grow">
         {children}
       </main>
-      <Footer />
+      {!hideChrome && <Footer />}
     </div>
   )
 }

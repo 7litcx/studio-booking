@@ -2,14 +2,20 @@ import { NextResponse } from 'next/server'
 import { z } from 'zod'
 import { supabaseAdmin } from '@/lib/supabaseAdmin'
 import { RateLimitMiddleware } from '@/backend/middlewares/rateLimit.middleware'
+import { sanitizeInput } from '@/lib/sanitize'
+import { validateCouponForSubtotal, incrementCouponUsage } from '@/lib/couponServer'
+
+const timeSchema = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/)
 
 const studioSchema = z.object({
   studio_id: z.string().min(1),
   booking_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
-  start_time: z.string().min(1),
-  end_time: z.string().min(1),
+  start_time: timeSchema,
+  end_time: timeSchema,
   guest_count: z.number().int().positive().optional(),
   time_slots: z.array(z.string()).optional(),
+  equipment_ids: z.array(z.string().min(1)).optional(),
+  coupon_code: z.string().max(50).optional(),
   customer_name: z.string().min(2).max(100),
 })
 
@@ -17,6 +23,7 @@ const serviceSchema = z.object({
   service_id: z.string().min(1),
   booking_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
   time_slot: z.string().min(1).max(100),
+  coupon_code: z.string().max(50).optional(),
   customer_name: z.string().min(2).max(100),
 })
 
@@ -24,9 +31,13 @@ const equipmentSchema = z.object({
   equipment_ids: z.array(z.string().min(1)).min(1),
   booking_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
   end_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
-  start_time: z.string().min(1),
-  end_time: z.string().min(1),
+  start_time: timeSchema,
+  end_time: timeSchema,
+  coupon_code: z.string().max(50).optional(),
   customer_name: z.string().min(2).max(100),
+}).refine(({ equipment_ids }) => new Set(equipment_ids).size === equipment_ids.length, {
+  message: 'Each equipment item can only be selected once.',
+  path: ['equipment_ids'],
 })
 
 function getBearerToken(request: Request): string | null {
@@ -56,6 +67,11 @@ export async function POST(request: Request, { params }: { params: Promise<{ kin
 
   const { kind } = await params
   const body = await request.json().catch(() => null)
+
+  // Bot honeypot protection
+  if (RateLimitMiddleware.checkHoneypot(body)) {
+    return NextResponse.json({ error: 'Invalid submission.' }, { status: 400 })
+  }
 
   if (kind === 'studio') {
     const parsed = studioSchema.safeParse(body)
@@ -99,50 +115,112 @@ export async function POST(request: Request, { params }: { params: Promise<{ kin
       }
     }
 
-    const { data: conflict } = await supabaseAdmin.from('bookings').select('id').eq('studio_id', booking.studio_id).eq('booking_date', booking.booking_date).neq('status', 'Cancelled').lt('start_time', booking.end_time).gt('end_time', booking.start_time).limit(1)
-    if (conflict?.length) return NextResponse.json({ error: 'Studio is no longer available.' }, { status: 409 })
+    let subtotal = Math.max(0.5, (endMinutes - startMinutes) / 60) * Number(studio.price)
 
-    const total = Math.max(0.5, (endMinutes - startMinutes) / 60) * Number(studio.price)
+    if (booking.equipment_ids && booking.equipment_ids.length > 0) {
+      const uniqueAddonIds = Array.from(new Set(booking.equipment_ids))
+      const { data: addonEquipment } = await supabaseAdmin
+        .from('equipment')
+        .select('id, price, status')
+        .in('id', uniqueAddonIds)
+        .neq('status', 'Maintenance')
+      if (!addonEquipment || addonEquipment.length !== uniqueAddonIds.length) {
+        return NextResponse.json({ error: 'One or more selected add-on equipment items are unavailable.' }, { status: 409 })
+      }
+      subtotal += addonEquipment.reduce((sum, item) => sum + Number(item.price || 0), 0)
+    }
+
+    let total = Math.round(subtotal)
+    let appliedCoupon: { couponId: string; usedCount: number } | null = null
+    if (booking.coupon_code && booking.coupon_code.trim()) {
+      const couponRes = await validateCouponForSubtotal(booking.coupon_code, subtotal)
+      if (!couponRes.valid || couponRes.finalTotal === undefined) {
+        return NextResponse.json({ error: couponRes.error || 'Invalid coupon code.' }, { status: 400 })
+      }
+      total = couponRes.finalTotal
+      if (couponRes.couponId) {
+        appliedCoupon = { couponId: couponRes.couponId, usedCount: couponRes.usedCount ?? 0 }
+      }
+    }
 
     const slots = (booking.time_slots && booking.time_slots.length > 0)
       ? booking.time_slots
       : [booking.start_time]
 
-    const { data, error } = await supabaseAdmin.from('bookings').insert({ 
-      studio_id: booking.studio_id,
-      studio_name: studio.name, 
-      studio_name_ar: studio.name_ar, 
-      booking_date: booking.booking_date,
-      start_time: booking.start_time,
-      end_time: booking.end_time,
-      guest_count: guestCount,
-      time_slots: slots,
-      customer_name: booking.customer_name,
-      customer_email: user.email, 
-      total_price: total, 
-      status: 'Pending', 
-      user_id: user.id, 
-      invoice_token: crypto.randomUUID() 
-    }).select('id').single()
-
+    const { data, error } = await supabaseAdmin.rpc('create_studio_booking_atomic', {
+      p_studio_id: booking.studio_id,
+      p_studio_name: studio.name,
+      p_studio_name_ar: studio.name_ar,
+      p_booking_date: booking.booking_date,
+      p_start_time: booking.start_time,
+      p_end_time: booking.end_time,
+      p_guest_count: guestCount,
+      p_time_slots: slots,
+      p_customer_name: sanitizeInput(booking.customer_name),
+      p_customer_email: user.email,
+      p_total_price: total,
+      p_user_id: user.id,
+    })
     if (error) {
-      console.error('Studio booking insert error:', error)
-      return NextResponse.json({ error: error.message || 'Could not create booking.' }, { status: 500 })
+      const unavailable = error.message.includes('STUDIO_UNAVAILABLE')
+      return NextResponse.json(
+        { error: unavailable ? 'Studio is no longer available.' : 'Could not create booking.' },
+        { status: unavailable ? 409 : 500 }
+      )
     }
-    return NextResponse.json({ id: data.id }, { status: 201 })
+    if (appliedCoupon) {
+      await incrementCouponUsage(appliedCoupon.couponId, appliedCoupon.usedCount)
+    }
+    return NextResponse.json({ id: data }, { status: 201 })
   }
 
   if (kind === 'service') {
     const parsed = serviceSchema.safeParse(body)
     if (!parsed.success) return NextResponse.json({ error: 'Invalid service booking.' }, { status: 400 })
     const booking = parsed.data
+    const todayStr = new Date().toISOString().split('T')[0]
+    if (booking.booking_date < todayStr) {
+      return NextResponse.json({ error: 'Booking date cannot be in the past.' }, { status: 400 })
+    }
     const { data: service } = await supabaseAdmin.from('services').select('id,title,title_ar,price').eq('id', booking.service_id).single()
     if (!service) return NextResponse.json({ error: 'Service not found.' }, { status: 404 })
-    const { data: conflict } = await supabaseAdmin.from('booking_services').select('id').eq('service_id', booking.service_id).eq('booking_date', booking.booking_date).eq('time_slot', booking.time_slot).neq('status', 'Cancelled').limit(1)
-    if (conflict?.length) return NextResponse.json({ error: 'Service is no longer available.' }, { status: 409 })
-    const { data, error } = await supabaseAdmin.from('booking_services').insert({ ...booking, service_title: service.title, service_title_ar: service.title_ar, customer_email: user.email, total_price: Number(service.price), status: 'Pending', user_id: user.id, invoice_token: crypto.randomUUID() }).select('id').single()
-    if (error) return NextResponse.json({ error: 'Could not create booking.' }, { status: 500 })
-    return NextResponse.json({ id: data.id }, { status: 201 })
+
+    const subtotal = Number(service.price)
+    let total = subtotal
+    let appliedCoupon: { couponId: string; usedCount: number } | null = null
+    if (booking.coupon_code && booking.coupon_code.trim()) {
+      const couponRes = await validateCouponForSubtotal(booking.coupon_code, subtotal)
+      if (!couponRes.valid || couponRes.finalTotal === undefined) {
+        return NextResponse.json({ error: couponRes.error || 'Invalid coupon code.' }, { status: 400 })
+      }
+      total = couponRes.finalTotal
+      if (couponRes.couponId) {
+        appliedCoupon = { couponId: couponRes.couponId, usedCount: couponRes.usedCount ?? 0 }
+      }
+    }
+
+    const { data, error } = await supabaseAdmin.rpc('create_service_booking_atomic', {
+      p_service_id: booking.service_id,
+      p_service_title: service.title,
+      p_service_title_ar: service.title_ar,
+      p_booking_date: booking.booking_date,
+      p_time_slot: booking.time_slot,
+      p_customer_name: sanitizeInput(booking.customer_name),
+      p_customer_email: user.email,
+      p_total_price: total,
+      p_user_id: user.id,
+    })
+    if (error) {
+      const unavailable = error.message.includes('SERVICE_UNAVAILABLE')
+      return NextResponse.json(
+        { error: unavailable ? 'Service is no longer available.' : 'Could not create booking.' },
+        { status: unavailable ? 409 : 500 }
+      )
+    }
+    if (appliedCoupon) {
+      await incrementCouponUsage(appliedCoupon.couponId, appliedCoupon.usedCount)
+    }
+    return NextResponse.json({ id: data }, { status: 201 })
   }
 
   if (kind === 'equipment') {
@@ -150,31 +228,59 @@ export async function POST(request: Request, { params }: { params: Promise<{ kin
     if (!parsed.success) return NextResponse.json({ error: 'Invalid equipment booking.' }, { status: 400 })
     const booking = parsed.data
 
+    const todayStr = new Date().toISOString().split('T')[0]
+    if (booking.booking_date < todayStr) {
+      return NextResponse.json({ error: 'Booking date cannot be in the past.' }, { status: 400 })
+    }
     if (booking.end_date < booking.booking_date) {
       return NextResponse.json({ error: 'End date must be on or after booking date.' }, { status: 400 })
+    }
+    if (booking.booking_date === booking.end_date && booking.end_time <= booking.start_time) {
+      return NextResponse.json({ error: 'End time must be after start time for a same-day rental.' }, { status: 400 })
     }
 
     const { data: equipment } = await supabaseAdmin.from('equipment').select('id,name,name_ar,price,status').in('id', booking.equipment_ids).neq('status', 'Maintenance')
     if (!equipment || equipment.length !== booking.equipment_ids.length) return NextResponse.json({ error: 'One or more items are unavailable.' }, { status: 409 })
 
-    const { data: activeBookings } = await supabaseAdmin
-      .from('booking_equipment')
-      .select('equipment_ids')
-      .neq('status', 'Cancelled')
-      .lte('booking_date', booking.end_date)
-      .gte('end_date', booking.booking_date)
-
-    const bookedIds = new Set(activeBookings?.flatMap((b: { equipment_ids?: string[] }) => b.equipment_ids || []) || [])
-    const hasConflict = booking.equipment_ids.some((id: string) => bookedIds.has(id))
-    if (hasConflict) {
-      return NextResponse.json({ error: 'One or more items are unavailable.' }, { status: 409 })
+    const days = rentalDays(booking.booking_date, booking.end_date)
+    const subtotal = equipment.reduce((sum, item) => sum + Number(item.price), 0) * days
+    let total = subtotal
+    let appliedCoupon: { couponId: string; usedCount: number } | null = null
+    if (booking.coupon_code && booking.coupon_code.trim()) {
+      const couponRes = await validateCouponForSubtotal(booking.coupon_code, subtotal)
+      if (!couponRes.valid || couponRes.finalTotal === undefined) {
+        return NextResponse.json({ error: couponRes.error || 'Invalid coupon code.' }, { status: 400 })
+      }
+      total = couponRes.finalTotal
+      if (couponRes.couponId) {
+        appliedCoupon = { couponId: couponRes.couponId, usedCount: couponRes.usedCount ?? 0 }
+      }
     }
 
-    const days = rentalDays(booking.booking_date, booking.end_date)
-    const total = equipment.reduce((sum, item) => sum + Number(item.price), 0) * days
-    const { data, error } = await supabaseAdmin.from('booking_equipment').insert({ ...booking, equipment_names: equipment.map((item) => item.name), equipment_names_ar: equipment.map((item) => item.name_ar), customer_email: user.email, total_price: total, status: 'Pending', user_id: user.id, invoice_token: crypto.randomUUID() }).select('id').single()
-    if (error) return NextResponse.json({ error: 'Could not create booking.' }, { status: 500 })
-    return NextResponse.json({ id: data.id }, { status: 201 })
+    const { data, error } = await supabaseAdmin.rpc('create_equipment_booking_atomic', {
+      p_equipment_ids: booking.equipment_ids,
+      p_equipment_names: equipment.map((item) => item.name),
+      p_equipment_names_ar: equipment.map((item) => item.name_ar),
+      p_booking_date: booking.booking_date,
+      p_end_date: booking.end_date,
+      p_start_time: booking.start_time,
+      p_end_time: booking.end_time,
+      p_customer_name: sanitizeInput(booking.customer_name),
+      p_customer_email: user.email,
+      p_total_price: total,
+      p_user_id: user.id,
+    })
+    if (error) {
+      const unavailable = error.message.includes('EQUIPMENT_UNAVAILABLE')
+      return NextResponse.json(
+        { error: unavailable ? 'One or more items are unavailable.' : 'Could not create booking.' },
+        { status: unavailable ? 409 : 500 }
+      )
+    }
+    if (appliedCoupon) {
+      await incrementCouponUsage(appliedCoupon.couponId, appliedCoupon.usedCount)
+    }
+    return NextResponse.json({ id: data }, { status: 201 })
   }
 
   return NextResponse.json({ error: 'Unknown booking type.' }, { status: 404 })

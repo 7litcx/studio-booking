@@ -2,29 +2,32 @@
 
 import { useState, useEffect } from 'react'
 import { motion } from 'framer-motion'
-import { MapPin, Users, Star, ArrowRight, Heart } from 'lucide-react'
+import { MapPin, Star, ArrowRight, Heart } from 'lucide-react'
 import Link from 'next/link'
-import { useRouter } from 'next/navigation'
 import { Button } from '../components/ui/button'
 import { useLanguage } from '../lib/LanguageContext'
-import { getStudios, getCachedStudios, safeSetLocalStorage, Studio } from '../lib/availability'
+import { useAuth } from '../lib/AuthContext'
+import {
+  DEFAULT_STUDIOS,
+  getStudios,
+  getCachedStudios,
+  safeSetLocalStorage,
+  Studio,
+  getUserFavorites,
+  addUserFavorite,
+  removeUserFavorite,
+} from '../lib/availability'
 import { supabase, isSupabaseConfigured } from '../lib/supabaseClient'
 
 export default function FeaturedStudios() {
   const { t, language } = useLanguage()
-  const router = useRouter()
-  const [studios, setStudios] = useState<Studio[]>(() => getCachedStudios())
+  const { user } = useAuth()
+  const [studios, setStudios] = useState<Studio[]>(DEFAULT_STUDIOS)
   const [favorites, setFavorites] = useState<string[]>([])
 
-  const getVisitorId = () => {
-    if (typeof window === 'undefined') return 'server'
-    let vid = localStorage.getItem('booking_visitor_id')
-    if (!vid) {
-      vid = 'vis_' + Math.random().toString(36).substring(2, 15)
-      localStorage.setItem('booking_visitor_id', vid)
-    }
-    return vid
-  }
+  useEffect(() => {
+    setStudios(getCachedStudios())
+  }, [])
 
   useEffect(() => {
     async function loadFavorites() {
@@ -32,50 +35,47 @@ export default function FeaturedStudios() {
       let favList: string[] = []
       if (local) {
         try {
-          favList = JSON.parse(local)
-        } catch (e) {}
+          const parsed = JSON.parse(local)
+          if (Array.isArray(parsed)) favList = parsed
+        } catch {
+          favList = []
+        }
       }
 
-      if (isSupabaseConfigured && supabase) {
-        try {
-          const { data, error } = await supabase
-            .from('favorites')
-            .select('studio_id')
-            .eq('visitor_id', getVisitorId())
-          if (data && !error) {
-            const dbFavs = data.map((f: any) => String(f.studio_id))
-            favList = Array.from(new Set([...favList, ...dbFavs]))
-            localStorage.setItem('saved_studios', JSON.stringify(favList))
-          }
-        } catch (err) {
-          console.warn("Could not load favorites from database:", err)
+      if (user) {
+        const dbFavs = await getUserFavorites()
+        if (dbFavs.length > 0) {
+          favList = Array.from(new Set([...favList, ...dbFavs]))
+          localStorage.setItem('saved_studios', JSON.stringify(favList))
         }
       }
       setFavorites(favList)
     }
     loadFavorites()
 
-    // Sync on local storage change
     const syncLocal = () => {
       const stored = localStorage.getItem('saved_studios')
       if (stored) {
         try {
-          setFavorites(JSON.parse(stored))
-        } catch (e) {}
+          const parsed = JSON.parse(stored)
+          if (Array.isArray(parsed)) setFavorites(parsed)
+        } catch {
+          // Ignore malformed local storage
+        }
       }
     }
     window.addEventListener('storage', syncLocal)
     return () => window.removeEventListener('storage', syncLocal)
-  }, [])
+  }, [user])
 
   const toggleFavorite = async (id: string, e: React.MouseEvent) => {
     e.preventDefault()
     e.stopPropagation()
     e.nativeEvent.stopImmediatePropagation()
-    
+
     let updated = [...favorites]
     const isAdding = !favorites.includes(id)
-    
+
     if (!isAdding) {
       updated = updated.filter(fid => fid !== id)
     } else {
@@ -83,32 +83,23 @@ export default function FeaturedStudios() {
     }
     setFavorites(updated)
     localStorage.setItem('saved_studios', JSON.stringify(updated))
-
-    // Dispatch storage event to keep other pages in sync
     window.dispatchEvent(new Event('storage'))
 
-    if (isSupabaseConfigured && supabase) {
-      try {
-        const vid = getVisitorId()
-        if (isAdding) {
-          await supabase.from('favorites').insert({
-            studio_id: id,
-            visitor_id: vid
-          })
-        } else {
-          await supabase.from('favorites').delete().eq('studio_id', id).eq('visitor_id', vid)
-        }
-      } catch (err) {
-        console.warn("Failed to sync favorite with database:", err)
+    if (user) {
+      if (isAdding) {
+        await addUserFavorite(id)
+      } else {
+        await removeUserFavorite(id)
       }
     }
   }
 
   useEffect(() => {
     async function load() {
-      if (isSupabaseConfigured && supabase) {
+      const sb = supabase
+      if (isSupabaseConfigured && sb) {
         try {
-          const { data, error } = await supabase.from('studios').select('*').order('id', { ascending: true })
+          const { data, error } = await sb.from('studios').select('*').order('id', { ascending: true })
           if (data && !error && data.length > 0) {
             const mapped: Studio[] = data.map((s: any) => ({
               id: String(s.id),
@@ -146,9 +137,8 @@ export default function FeaturedStudios() {
 
   return (
     <section className="py-32 bg-background relative" id="studios">
-      {/* Background elements */}
       <div className="absolute top-0 left-0 w-full h-px bg-gradient-to-r from-transparent via-border to-transparent" />
-      
+
       <div className="container mx-auto px-6">
         <div className="flex flex-col md:flex-row justify-between items-end mb-16 gap-6">
           <motion.div
@@ -168,17 +158,17 @@ export default function FeaturedStudios() {
             viewport={{ once: true }}
             transition={{ duration: 0.6, delay: 0.2 }}
           >
-            <Button 
+            <Button
               variant="outline"
               onClick={() => {
-                const element = document.getElementById('categories');
+                const element = document.getElementById('equipment');
                 if (element) {
                   element.scrollIntoView({ behavior: 'smooth' });
                 }
               }}
               className="group border border-primary/40 hover:border-primary text-foreground hover:bg-primary/5 hover:text-primary transition-all duration-300 rounded-full px-6 py-2.5 font-semibold flex items-center gap-2"
             >
-              {t('featured.viewAll')} 
+              {t('featured.viewAll')}
               <ArrowRight className={`w-4 h-4 transition-transform group-hover:translate-x-1 ${language === 'ar' ? 'rotate-180 group-hover:-translate-x-1' : ''}`} />
             </Button>
           </motion.div>
@@ -189,10 +179,12 @@ export default function FeaturedStudios() {
             const studioName = language === 'ar' ? (studio.nameAr || studio.name) : studio.name
             const studioCategory = language === 'ar' ? (studio.categoryAr || studio.category) : studio.category
             const studioImg = studio.images && studio.images[0] ? studio.images[0] : "https://images.unsplash.com/photo-1598488035139-bdbb2231ce04?q=80&w=2070&auto=format&fit=crop"
-            const location = language === 'ar' 
-              ? (studio.locationAr || studio.location || "وسط البلد") 
+            const location = language === 'ar'
+              ? (studio.locationAr || studio.location || "وسط البلد")
               : (studio.location || "Downtown")
-            const isAvailable = index !== 1 // Simulate availability status
+            const todayStr = new Date().toISOString().split('T')[0]
+            const isUnderMaintenance = Array.isArray(studio.maintenance_periods) &&
+              studio.maintenance_periods.some(m => todayStr >= m.start_date && todayStr <= m.end_date)
 
             return (
               <motion.div
@@ -206,12 +198,12 @@ export default function FeaturedStudios() {
                 <Link href={`/studio/${studio.id}`} className="block">
                   <div className="relative rounded-2xl overflow-hidden aspect-[4/5] mb-6">
                     <div className="absolute inset-0 bg-black/20 group-hover:bg-transparent transition-colors duration-500 z-10" />
-                    <img 
-                      src={studioImg} 
+                    <img
+                      src={studioImg}
                       alt={studioName}
                       className="w-full h-full object-cover transition-transform duration-700 group-hover:scale-105"
                     />
-                    
+
                     {/* Top left badge (Category) */}
                     <div className="absolute top-4 left-4 z-20">
                       <span className="glass px-3 py-1.5 rounded-full text-xs font-medium backdrop-blur-md bg-black/40 text-white">
@@ -235,7 +227,7 @@ export default function FeaturedStudios() {
                         {studio.rating || 5.0}
                       </div>
                     </div>
-                    
+
                     <div className="flex items-center gap-4 text-sm text-muted-foreground">
                       <span className="flex items-center gap-1.5">
                         <MapPin className="w-4 h-4" />
@@ -247,7 +239,7 @@ export default function FeaturedStudios() {
 
                 {/* Favorite & Availability absolute sibling overlay */}
                 <div className="absolute top-4 right-4 z-30 flex items-center gap-2 pointer-events-auto">
-                  {isAvailable ? (
+                  {!isUnderMaintenance ? (
                     <span className="bg-green-500/20 text-green-400 border border-green-500/30 px-3 py-1.5 rounded-full text-xs font-medium flex items-center gap-1.5 backdrop-blur-md">
                       <span className="w-1.5 h-1.5 rounded-full bg-green-500 animate-pulse" />
                       {t('featured.available')}
@@ -273,4 +265,3 @@ export default function FeaturedStudios() {
     </section>
   )
 }
-

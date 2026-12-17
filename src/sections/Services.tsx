@@ -5,15 +5,16 @@ import { motion } from 'framer-motion'
 import { useRouter } from 'next/navigation'
 import { useLanguage } from '../lib/LanguageContext'
 import { Button } from '../components/ui/button'
-import { getServices, getCachedServices, safeSetLocalStorage, ServiceItem } from '../lib/availability'
+import { DEFAULT_SERVICES, getServices, getCachedServices, safeSetLocalStorage, ServiceItem } from '../lib/availability'
 import { SarSymbol } from '../components/SarSymbol'
 
 export default function Services() {
   const { t, language } = useLanguage()
   const router = useRouter()
-  const [allServices, setAllServices] = useState<ServiceItem[]>(() => getCachedServices())
+  const [allServices, setAllServices] = useState<ServiceItem[]>(DEFAULT_SERVICES)
 
   useEffect(() => {
+    setAllServices(getCachedServices())
     getServices().then(items => {
       setAllServices(items)
       safeSetLocalStorage('cached_services', items)
@@ -28,7 +29,7 @@ export default function Services() {
     title: isAr ? (s.titleAr || s.title) : s.title,
     priceLabel: isAr ? (s.priceLabelAr || 'لكل جلسة') : (s.priceLabel || 'Per session'),
     price: String(s.price),
-    image: s.image || '/services/product-photography.png',
+    image: (!s.image || s.image === '/assets/profile_photo.jpg') ? '/services/product-photography.png' : s.image,
     desc: isAr ? (s.descAr || s.desc) : s.desc
   }))
 
@@ -58,9 +59,6 @@ export default function Services() {
         {/* SECTION 1: خدماتنا المقدمة / Our Offered Services */}
         <div>
           <div className="flex flex-col items-start mb-14">
-            <span className="text-primary font-cinematic uppercase tracking-widest text-sm font-semibold mb-2 block">
-              {t('services.offeredBadge')}
-            </span>
             <h2 className="text-4xl md:text-5xl font-cinematic font-bold tracking-tight text-foreground">
               {t('services.offeredTitle')}
             </h2>
@@ -134,9 +132,6 @@ export default function Services() {
         {/* SECTION 2: خدمات البودكاست المتكامل / Integrated Podcast Services */}
         <div>
           <div className="flex flex-col items-start mb-14">
-            <span className="text-primary font-cinematic uppercase tracking-widest text-sm font-semibold mb-2 block">
-              {t('services.podcastBadge')}
-            </span>
             <h2 className="text-4xl md:text-5xl font-cinematic font-bold tracking-tight text-foreground">
               {t('services.podcastTitle')}
             </h2>

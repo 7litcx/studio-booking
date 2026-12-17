@@ -3,35 +3,39 @@
 import { useState, useEffect } from 'react'
 import { useRouter } from 'next/navigation'
 import { motion, AnimatePresence } from 'framer-motion'
-import { 
-  Check, 
-  Calendar as CalendarIcon, 
-  ShoppingCart, 
-  Trash2, 
-  Camera, 
-  Sliders, 
-  Mic, 
-  X, 
-  ArrowRight,
+import {
+  Check,
+  ShoppingCart,
+  Trash2,
   Info
 } from 'lucide-react'
 import { Button } from '../../components/ui/button'
 import { toast } from 'sonner'
 import { useLanguage } from '../../lib/LanguageContext'
-import { getEquipment, getCachedEquipment, safeSetLocalStorage, createEquipmentBooking, EquipmentItem, getEquipmentBookings, EquipmentBooking } from '../../lib/availability'
+import {
+  getEquipment,
+  safeSetLocalStorage,
+  createAuthenticatedBookingDetails,
+  EquipmentItem,
+  getPublicEquipmentAvailability,
+  hasIntervalOverlap,
+  validateCouponCode,
+  formatDate,
+  PublicEquipmentAvailabilitySlot,
+} from '../../lib/availability'
 import { supabase, isSupabaseConfigured } from '../../lib/supabaseClient'
 import { useAuth } from '../../lib/AuthContext'
 
 const getTimeSlots = (lang: string) => {
   const slots = []
   for (let hour = 8; hour <= 22; hour++) {
-    for (let min of [0, 30]) {
+    for (const min of [0, 30]) {
       if (hour === 22 && min === 30) continue
       const time24 = `${String(hour).padStart(2, '0')}:${String(min).padStart(2, '0')}`
       const isPM = hour >= 12
       const displayHour = hour > 12 ? hour - 12 : hour === 0 ? 12 : hour
-      const period = lang === 'ar' 
-        ? (isPM ? 'م' : 'ص') 
+      const period = lang === 'ar'
+        ? (isPM ? 'م' : 'ص')
         : (isPM ? 'PM' : 'AM')
       const displayHourStr = String(displayHour).padStart(2, '0')
       const minutesStr = String(min).padStart(2, '0')
@@ -46,12 +50,11 @@ const getTimeSlots = (lang: string) => {
 
 export default function BookEquipment() {
   const router = useRouter()
-  const { t, language } = useLanguage()
+  const { language } = useLanguage()
   const { user } = useAuth()
 
-  // Equipment List state initialized instantly with cached data
-  const [equipmentList, setEquipmentList] = useState<EquipmentItem[]>(() => getCachedEquipment())
-  const [loading, setLoading] = useState(false)
+  const [equipmentList, setEquipmentList] = useState<EquipmentItem[]>([])
+  const [loading, setLoading] = useState(true)
   const [selectedCategory, setSelectedCategory] = useState('All')
 
   // Selected gear
@@ -72,19 +75,20 @@ export default function BookEquipment() {
   // Coupon state
   const [couponCode, setCouponCode] = useState('')
   const [appliedCoupon, setAppliedCoupon] = useState<string | null>(null)
-  const [couponDiscount, setCouponDiscount] = useState(0)
+  const [couponDiscountAmount, setCouponDiscountAmount] = useState(0)
   const [couponError, setCouponError] = useState('')
 
   // Booking success modal
   const [showSuccessModal, setShowSuccessModal] = useState(false)
   const [confirmedBookingId, setConfirmedBookingId] = useState('')
-  const [existingBookings, setExistingBookings] = useState<EquipmentBooking[]>([])
+  const [isSubmitting, setIsSubmitting] = useState(false)
+  const [existingBookings, setExistingBookings] = useState<PublicEquipmentAvailabilitySlot[]>([])
 
-  // Load existing equipment bookings and subscribe to Realtime changes
+  // Load existing equipment bookings via public availability API
   useEffect(() => {
     async function fetchEqBookings() {
       try {
-        const bookings = await getEquipmentBookings()
+        const bookings = await getPublicEquipmentAvailability()
         setExistingBookings(bookings)
       } catch (err) {
         console.error("Error loading equipment bookings:", err)
@@ -92,8 +96,9 @@ export default function BookEquipment() {
     }
     fetchEqBookings()
 
-    if (isSupabaseConfigured && supabase) {
-      const channel = supabase
+    const sb = supabase
+    if (isSupabaseConfigured && sb) {
+      const channel = sb
         .channel('realtime:equipment_bookings')
         .on('postgres_changes', { event: '*', schema: 'public', table: 'booking_equipment' }, () => {
           fetchEqBookings()
@@ -101,28 +106,42 @@ export default function BookEquipment() {
         .subscribe()
 
       return () => {
-        supabase.removeChannel(channel)
+        sb.removeChannel(channel)
       }
     }
   }, [])
 
-  // Helper to check if equipment item is booked for the chosen date range
-  const isEquipmentItemBooked = (eqId: string) => {
+  // Count overlapping active bookings for this equipment item vs total inventory quantity
+  const isEquipmentItemBooked = (item: EquipmentItem) => {
     if (!startDate) return false
     const reqStart = startDate
     const reqEnd = endDate || startDate
+    const totalQty = item.quantity ?? 1
+    if (totalQty <= 0) return true
 
-    return existingBookings.some(b => {
-      if (b.status === 'Cancelled') return false
-      const hasItem = (b.equipment_ids || []).map(id => String(id)).includes(String(eqId))
-      if (!hasItem) return false
+    let bookedCount = 0
+    for (const b of existingBookings) {
+      if (b.status === 'Cancelled') continue
+      const hasItem = (b.equipment_ids || []).map(id => String(id)).includes(String(item.id))
+      if (!hasItem) continue
 
       const bStart = (b.booking_date || '').split(' ')[0]
       const bEnd = (b.end_date || b.booking_date || '').split(' ')[0]
 
-      // Date range overlap check
-      return reqStart <= bEnd && reqEnd >= bStart
-    })
+      if (!(reqStart <= bEnd && reqEnd >= bStart)) continue
+
+      // Same-day rentals check half-open time interval if times are specified
+      const bothSameDay = bStart === bEnd && reqStart === reqEnd && bStart === reqStart
+      if (bothSameDay && startTime && endTime && b.start_time && b.end_time) {
+        if (hasIntervalOverlap(startTime, endTime, b.start_time, b.end_time)) {
+          bookedCount += 1
+        }
+      } else {
+        bookedCount += 1
+      }
+    }
+
+    return bookedCount >= totalQty
   }
 
   // Load equipment
@@ -153,11 +172,11 @@ export default function BookEquipment() {
   // Calculate rental duration in days
   useEffect(() => {
     if (startDate && endDate) {
-      const start = new Date(startDate)
-      const end = new Date(endDate)
+      const start = new Date(`${startDate}T00:00:00Z`)
+      const end = new Date(`${endDate}T00:00:00Z`)
       const diffTime = end.getTime() - start.getTime()
       if (diffTime >= 0) {
-        const diffDays = Math.ceil(diffTime / (1000 * 60 * 60 * 24)) + 1
+        const diffDays = Math.floor(diffTime / (1000 * 60 * 60 * 24)) + 1
         setDays(diffDays)
       } else {
         setDays(1)
@@ -176,8 +195,8 @@ export default function BookEquipment() {
       toast.error(language === 'ar' ? 'هذه المعدة غير متوفرة حالياً' : 'This equipment is currently unavailable')
       return
     }
-    if (isEquipmentItemBooked(item.id)) {
-      toast.error(language === 'ar' ? 'هذه المعدة محجوزة بالفعل في التاريخ المحدد' : 'This equipment is already booked for the selected dates')
+    if (isEquipmentItemBooked(item)) {
+      toast.error(language === 'ar' ? 'هذه المعدة محجوزة بالكامل في التاريخ المحدد' : 'This equipment is fully booked for the selected dates')
       return
     }
     setCart(prev => {
@@ -190,75 +209,49 @@ export default function BookEquipment() {
     })
   }
 
+  const calculateSubtotal = () => {
+    const dailyCost = cart.reduce((sum, item) => sum + item.price, 0)
+    return Math.round(dailyCost * days)
+  }
+
+  const calculateTotal = () => {
+    return Math.max(0, calculateSubtotal() - couponDiscountAmount)
+  }
+
   const handleApplyCoupon = async (e: React.FormEvent) => {
     e.preventDefault()
     setCouponError('')
     const code = couponCode.trim().toUpperCase()
     if (!code) return
 
-    if (isSupabaseConfigured && supabase) {
-      try {
-        const { data, error } = await supabase
-          .from('coupons')
-          .select('*')
-          .eq('code', code)
-          .single()
-        if (data && !error) {
-          const todayStr = new Date().toISOString().split('T')[0]
-          if (data.expiry_date && data.expiry_date < todayStr) {
-            setCouponError(language === 'ar' ? 'منتهي الصلاحية' : 'Coupon has expired')
-            toast.error(language === 'ar' ? 'منتهي الصلاحية' : 'Coupon has expired')
-            return
-          }
-          if (data.max_usage && data.used_count >= data.max_usage) {
-            setCouponError(language === 'ar' ? 'تم الوصول للحد الأقصى لاستخدام الكوبون' : 'Coupon usage limit reached')
-            toast.error(language === 'ar' ? 'تم الوصول للحد الأقصى لاستخدام الكوبون' : 'Coupon usage limit reached')
-            return
-          }
-          setAppliedCoupon(code)
-          setCouponDiscount(Number(data.discount_percent))
-          toast.success(language === 'ar' ? `تم تطبيق الكوبون (خصم ${data.discount_percent}%)!` : `Coupon applied (${data.discount_percent}% off)!`)
-          return
-        }
-      } catch (e) {
-        console.error("Database coupon validation error:", e)
-      }
+    const subtotal = calculateSubtotal()
+    const validation = await validateCouponCode(code, subtotal)
+    if (!validation.valid) {
+      setAppliedCoupon(null)
+      setCouponDiscountAmount(0)
+      const msg = validation.error || (language === 'ar' ? 'كوبون الخصم غير صالح' : 'Invalid coupon code')
+      setCouponError(msg)
+      toast.error(msg)
+      return
     }
 
-    // Static code fallbacks
-    if (code === 'LUMIERE20') {
-      setAppliedCoupon('LUMIERE20')
-      setCouponDiscount(20)
-      toast.success(language === 'ar' ? 'تم تطبيق كوبون الخصم بنجاح (خصم 20%)!' : 'Coupon applied successfully (20% off)!')
-    } else if (code === 'SAVE10') {
-      setAppliedCoupon('SAVE10')
-      setCouponDiscount(10)
-      toast.success(language === 'ar' ? 'تم تطبيق كوبون الخصم بنجاح (خصم 10%)!' : 'Coupon applied successfully (10% off)!')
-    } else if (code === 'WELCOME50') {
-      setAppliedCoupon('WELCOME50')
-      setCouponDiscount(50)
-      toast.success(language === 'ar' ? 'تم تطبيق كوبون الخصم بنجاح (خصم 50%)!' : 'Coupon applied successfully (50% off)!')
-    } else {
-      setCouponError(language === 'ar' ? 'كوبون الخصم غير صالح' : 'Invalid coupon code')
-      toast.error(language === 'ar' ? 'كوبون الخصم غير صالح' : 'Invalid coupon code')
-    }
-  }
-
-  const calculateSubtotal = () => {
-    const dailyCost = cart.reduce((sum, item) => sum + item.price, 0)
-    return dailyCost * days
-  }
-
-  const calculateTotal = () => {
-    const sub = calculateSubtotal()
-    if (couponDiscount > 0) {
-      return Math.round(sub * (1 - couponDiscount / 100))
-    }
-    return sub
+    setAppliedCoupon(validation.code || code)
+    setCouponDiscountAmount(validation.discount_amount || 0)
+    toast.success(
+      language === 'ar'
+        ? `تم تطبيق الكوبون (خصم ${validation.discount_amount || 0} ر.س)!`
+        : `Coupon applied (${validation.discount_amount || 0} SAR off)!`
+    )
   }
 
   const handleBookingSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
+
+    if (!user) {
+      toast.error(language === 'ar' ? 'يرجى تسجيل الدخول قبل إتمام الحجز' : 'Please sign in before booking')
+      router.push('/login')
+      return
+    }
 
     if (cart.length === 0) {
       toast.error(language === 'ar' ? 'الرجاء اختيار معدة واحدة على الأقل' : 'Please select at least one item of equipment')
@@ -270,13 +263,24 @@ export default function BookEquipment() {
       return
     }
 
+    const todayStr = formatDate(new Date())
+    if (startDate < todayStr) {
+      toast.error(language === 'ar' ? 'تاريخ البدء لا يمكن أن يكون في الماضي' : 'Start date cannot be in the past')
+      return
+    }
+
     if (!startTime || !endTime) {
       toast.error(language === 'ar' ? 'الرجاء تحديد وقت البدء ووقت الانتهاء' : 'Please select a start and end time')
       return
     }
 
-    if (new Date(startDate) > new Date(endDate)) {
+    if (startDate > endDate) {
       toast.error(language === 'ar' ? 'تاريخ البدء لا يمكن أن يكون بعد تاريخ الانتهاء' : 'Start date cannot be after end date')
+      return
+    }
+
+    if (startDate === endDate && endTime <= startTime) {
+      toast.error(language === 'ar' ? 'يجب أن يكون وقت الانتهاء بعد وقت البدء' : 'End time must be after start time for a same-day rental')
       return
     }
 
@@ -289,34 +293,38 @@ export default function BookEquipment() {
     const equipmentIds = cart.map(i => i.id)
     const equipmentNames = cart.map(i => i.name)
     const equipmentNamesAr = cart.map(i => i.nameAr || i.name)
-
-    const dateVal = `${startDate} (${startTime})`
-    const endDateVal = `${endDate} (${endTime})`
     const customerNameVal = `${name} | ${phone}`
 
-    const result = await createEquipmentBooking({
-      equipment_ids: equipmentIds,
-      equipment_names: equipmentNames,
-      equipment_names_ar: equipmentNamesAr,
-      booking_date: startDate,
-      end_date: endDate,
-      start_time: startTime,
-      end_time: endTime,
-      customer_name: customerNameVal,
-      customer_email: email,
-      total_price: total,
-      status: 'Confirmed'
-    })
+    setIsSubmitting(true)
+    try {
+      const result = await createAuthenticatedBookingDetails('equipment', {
+        equipment_ids: equipmentIds,
+        equipment_names: equipmentNames,
+        equipment_names_ar: equipmentNamesAr,
+        booking_date: startDate,
+        end_date: endDate,
+        start_time: startTime,
+        end_time: endTime,
+        coupon_code: appliedCoupon || undefined,
+        customer_name: customerNameVal,
+        customer_email: email,
+        total_price: total,
+        status: 'Pending'
+      })
 
-    if (result) {
+      if (!result.success) {
+        toast.error(result.error || (language === 'ar' ? 'حدث خطأ أثناء حجز المعدات' : 'Failed to book equipment'))
+        return
+      }
+
       toast.success(language === 'ar' ? 'تم حجز المعدات بنجاح!' : 'Equipment booked successfully!')
-      const displayId = typeof result === 'string'
-        ? (result.startsWith('EQ-') || result.startsWith('EQB-') ? result : `EQ-${result.substring(0, 8).toUpperCase()}`)
+      const displayId = result.id
+        ? (result.id.startsWith('EQ-') || result.id.startsWith('EQB-') ? result.id : `EQ-${result.id.substring(0, 8).toUpperCase()}`)
         : `EQ-${Math.floor(1000 + Math.random() * 9000)}`
       setConfirmedBookingId(displayId)
       setShowSuccessModal(true)
-    } else {
-      toast.error(language === 'ar' ? 'حدث خطأ أثناء حجز المعدات' : 'Failed to book equipment')
+    } finally {
+      setIsSubmitting(false)
     }
   }
 
@@ -334,7 +342,7 @@ export default function BookEquipment() {
   return (
     <div className="pt-28 pb-32 min-h-screen bg-background text-foreground">
       <div className="container mx-auto px-6 max-w-7xl space-y-8">
-        
+
         {/* Banner Section */}
         <div className="text-center space-y-4">
           <motion.div
@@ -346,7 +354,7 @@ export default function BookEquipment() {
               {language === 'ar' ? 'أفضل المعدات لإنتاجك' : 'Premium Gear for Your Production'}
             </span>
           </motion.div>
-          
+
           <motion.h1
             initial={{ opacity: 0, y: -10 }}
             animate={{ opacity: 1, y: 0 }}
@@ -362,18 +370,18 @@ export default function BookEquipment() {
             transition={{ duration: 0.6, delay: 0.2 }}
             className="text-muted-foreground max-w-2xl mx-auto text-sm sm:text-base"
           >
-            {language === 'ar' 
-              ? 'اختر من بين تشكيلتنا الفاخرة من كاميرات السينما، الإضاءة الاحترافية، ومعدات الصوت للتسجيل الداخلي أو الخارجي.' 
+            {language === 'ar'
+              ? 'اختر من بين تشكيلتنا الفاخرة من كاميرات السينما، الإضاءة الاحترافية، ومعدات الصوت للتسجيل الداخلي أو الخارجي.'
               : 'Choose from our elite selection of cinema cameras, professional lighting rigs, and audio equipment for studio use or external rental.'}
           </motion.p>
         </div>
 
         {/* Main Grid Checkout Layout */}
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
-          
+
           {/* Left Grid: Catalog & Selection */}
           <div className="lg:col-span-8 space-y-6">
-            
+
             {/* Category Filter Tabs */}
             <div className="flex gap-2 overflow-x-auto pb-2 scrollbar-none">
               {categories.map((cat) => (
@@ -408,7 +416,7 @@ export default function BookEquipment() {
                   const isSelected = cart.some(i => i.id === item.id)
                   const isMaintenance = item.status === 'Maintenance'
                   const isUnavailable = item.status === 'Unavailable'
-                  const isBookedForDates = isEquipmentItemBooked(item.id)
+                  const isBookedForDates = isEquipmentItemBooked(item)
                   const isNotBookable = isMaintenance || isUnavailable || isBookedForDates
 
                   return (
@@ -416,17 +424,17 @@ export default function BookEquipment() {
                       key={item.id}
                       layout
                       className={`glass-card overflow-hidden rounded-2xl border flex flex-col justify-between transition-all duration-300 ${
-                        isNotBookable 
+                        isNotBookable
                           ? 'opacity-60 border-border'
-                          : isSelected 
-                            ? 'border-primary shadow-xl shadow-primary/5 bg-primary/[0.02]' 
+                          : isSelected
+                            ? 'border-primary shadow-xl shadow-primary/5 bg-primary/[0.02]'
                             : 'border-border hover:border-foreground/20'
                       }`}
                     >
                       <div className="relative h-44 bg-zinc-950 overflow-hidden group">
-                        <img 
-                          src={item.image} 
-                          alt={item.name} 
+                        <img
+                          src={item.image}
+                          alt={item.name}
                           className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-105"
                         />
                         <div className="absolute top-3 right-3 bg-black/60 backdrop-blur-md px-2.5 py-1 rounded-full text-[10px] font-bold text-white uppercase tracking-wider">
@@ -448,8 +456,8 @@ export default function BookEquipment() {
                             }`}>
                               {isBookedForDates
                                 ? (language === 'ar' ? 'محجوز بهذا التاريخ 🔴' : 'Booked 🔴')
-                                : item.status === 'Available' 
-                                ? (language === 'ar' ? 'متوفر' : 'Avail.') 
+                                : item.status === 'Available'
+                                ? (language === 'ar' ? 'متوفر' : 'Avail.')
                                 : item.status === 'Unavailable'
                                 ? (language === 'ar' ? 'غير متوفر' : 'Unavail.')
                                 : (language === 'ar' ? 'صيانة' : 'Maint.')}
@@ -502,7 +510,7 @@ export default function BookEquipment() {
 
           {/* Right Grid: Checkout Form & Receipt Summary */}
           <div className="lg:col-span-4 lg:sticky lg:top-28 space-y-6">
-            
+
             {/* Booking Form Card */}
             <div className="glass-card p-6 rounded-3xl border border-border space-y-6 shadow-xl">
               <h2 className="text-xl font-bold font-cinematic border-b border-border pb-4 flex items-center gap-2">
@@ -511,7 +519,7 @@ export default function BookEquipment() {
               </h2>
 
               <form onSubmit={handleBookingSubmit} className="space-y-4">
-                
+
                 {/* Selected Items List Mini Summary */}
                 {cart.length > 0 ? (
                   <div className="space-y-2 max-h-36 overflow-y-auto pr-1">
@@ -552,10 +560,10 @@ export default function BookEquipment() {
                       <label className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
                         {language === 'ar' ? 'تاريخ البدء' : 'Start Date'}
                       </label>
-                      <input 
+                      <input
                         type="date"
                         required
-                        min={new Date().toISOString().split('T')[0]}
+                        min={formatDate(new Date())}
                         value={startDate}
                         onChange={e => setStartDate(e.target.value)}
                         className="w-full bg-zinc-50 border border-zinc-200 rounded-xl px-3 py-2 text-xs focus:outline-none focus:border-primary/50 text-zinc-900"
@@ -590,10 +598,10 @@ export default function BookEquipment() {
                       <label className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
                         {language === 'ar' ? 'تاريخ الانتهاء' : 'End Date'}
                       </label>
-                      <input 
+                      <input
                         type="date"
                         required
-                        min={startDate || new Date().toISOString().split('T')[0]}
+                        min={startDate || formatDate(new Date())}
                         value={endDate}
                         onChange={e => setEndDate(e.target.value)}
                         className="w-full bg-zinc-50 border border-zinc-200 rounded-xl px-3 py-2 text-xs focus:outline-none focus:border-primary/50 text-zinc-900"
@@ -629,7 +637,7 @@ export default function BookEquipment() {
                     <label className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
                       {language === 'ar' ? 'الاسم الكامل' : 'Full Name'}
                     </label>
-                    <input 
+                    <input
                       type="text"
                       required
                       value={name}
@@ -643,7 +651,7 @@ export default function BookEquipment() {
                     <label className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
                       {language === 'ar' ? 'البريد الإلكتروني' : 'Email Address'}
                     </label>
-                    <input 
+                    <input
                       type="email"
                       required
                       value={email}
@@ -657,7 +665,7 @@ export default function BookEquipment() {
                     <label className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
                       {language === 'ar' ? 'رقم الجوال' : 'Phone Number'}
                     </label>
-                    <input 
+                    <input
                       type="tel"
                       required
                       value={phone}
@@ -674,11 +682,11 @@ export default function BookEquipment() {
                     {language === 'ar' ? 'كوبون الخصم' : 'Discount Coupon'}
                   </label>
                   <div className="flex gap-2">
-                    <input 
+                    <input
                       type="text"
                       value={couponCode}
                       onChange={e => setCouponCode(e.target.value)}
-                      placeholder="e.g. WELCOME50"
+                      placeholder="e.g. LUMIERE10"
                       className="flex-1 bg-zinc-50 border border-zinc-200 rounded-xl px-3 py-2 text-xs focus:outline-none focus:border-primary/50 text-zinc-900 font-mono uppercase"
                     />
                     <button
@@ -690,6 +698,11 @@ export default function BookEquipment() {
                     </button>
                   </div>
                   {couponError && <p className="text-[10px] text-rose-500 font-semibold">{couponError}</p>}
+                  {appliedCoupon && (
+                    <p className="text-[10px] text-green-500 font-semibold">
+                      {language === 'ar' ? `كوبون فعال: ${appliedCoupon}` : `Active coupon: ${appliedCoupon}`}
+                    </p>
+                  )}
                 </div>
 
                 {/* Cost Breakdown */}
@@ -708,13 +721,13 @@ export default function BookEquipment() {
                     </span>
                   </div>
 
-                  {couponDiscount > 0 && (
+                  {couponDiscountAmount > 0 && (
                     <div className="flex justify-between items-center text-green-400 font-semibold">
                       <span>{language === 'ar' ? 'الخصم المطبق' : 'Coupon Discount'}</span>
                       <span>
-                        {language === 'ar' 
-                          ? `-${Math.round(calculateSubtotal() * (couponDiscount / 100))} ر.س` 
-                          : `-${Math.round(calculateSubtotal() * (couponDiscount / 100))} SAR`} ({couponDiscount}%)
+                        {language === 'ar'
+                          ? `-${couponDiscountAmount} ر.س`
+                          : `-${couponDiscountAmount} SAR`}
                       </span>
                     </div>
                   )}
@@ -730,7 +743,7 @@ export default function BookEquipment() {
                 {/* Action Submit Booking */}
                 <Button
                   type="submit"
-                  disabled={cart.length === 0}
+                  disabled={cart.length === 0 || isSubmitting}
                   className="w-full bg-primary hover:bg-primary-velvet text-white py-3 rounded-full font-semibold transition-all mt-4 shadow-lg shadow-primary/20 disabled:opacity-50 disabled:cursor-not-allowed"
                 >
                   {language === 'ar' ? 'احجز المعدات الآن' : 'Book Equipment Now'}
@@ -755,7 +768,7 @@ export default function BookEquipment() {
               exit={{ opacity: 0, scale: 0.95 }}
               className="relative w-full max-w-md overflow-hidden rounded-3xl bg-[#ffffff] border border-zinc-200 text-zinc-900 p-8 space-y-6 text-center shadow-2xl"
             >
-              
+
               {/* Premium CSS Checkmark Success Circle Animation */}
               <div className="mx-auto w-16 h-16 bg-green-100 rounded-full flex items-center justify-center text-green-500 shadow-md">
                 <Check className="w-8 h-8 stroke-[3]" />
@@ -766,8 +779,8 @@ export default function BookEquipment() {
                   {language === 'ar' ? 'تم الحجز بنجاح!' : 'Booking Confirmed!'}
                 </h3>
                 <p className="text-sm text-zinc-500">
-                  {language === 'ar' 
-                    ? 'شكراً لك، تم استلام طلب حجز المعدات الخاص بك وتأكيده بنجاح.' 
+                  {language === 'ar'
+                    ? 'شكراً لك، تم استلام طلب حجز المعدات الخاص بك وتأكيده بنجاح.'
                     : 'Thank you! Your equipment rental request has been received and confirmed.'}
                 </p>
               </div>
@@ -790,7 +803,9 @@ export default function BookEquipment() {
                 </div>
                 <div className="flex justify-between border-t border-zinc-200/50 pt-2 text-sm">
                   <span className="font-bold text-zinc-700">{language === 'ar' ? 'المجموع المدفوع:' : 'Total Amount:'}</span>
-                  <span className="font-bold text-primary font-cinematic">${calculateTotal()}</span>
+                  <span className="font-bold text-primary font-cinematic">
+                    {language === 'ar' ? `${calculateTotal()} ر.س` : `${calculateTotal()} SAR`}
+                  </span>
                 </div>
               </div>
 

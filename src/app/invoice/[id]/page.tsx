@@ -3,7 +3,8 @@
 import { useEffect, useState } from 'react'
 import { useParams, useSearchParams } from 'next/navigation'
 import { supabase, isSupabaseConfigured } from '../../../lib/supabaseClient'
-import { Printer, ArrowRight, Download, CheckCircle2 } from 'lucide-react'
+import { getAuthHeaders } from '../../../lib/availability'
+import { Printer, ArrowRight } from 'lucide-react'
 import Link from 'next/link'
 
 export default function InvoicePage() {
@@ -11,7 +12,6 @@ export default function InvoicePage() {
   const searchParams = useSearchParams()
   const id = (params?.id as string) || searchParams.get('id') || ''
   const type = searchParams.get('type') || 'studio'
-  const lang = searchParams.get('lang') || 'ar'
 
   const [loading, setLoading] = useState(true)
   const [invoice, setInvoice] = useState<any>(null)
@@ -37,12 +37,15 @@ export default function InvoicePage() {
         }
 
         if (!data) {
-          // Fallback fetch from api
-          const res = await fetch(`/api/bookings/me`)
-          if (res.ok) {
-            const userBookings = await res.json()
-            const list = type === 'service' ? userBookings.service : (type === 'equipment' ? userBookings.equipment : userBookings.studio)
-            data = list.find((item: any) => String(item.id) === String(id))
+          // Fallback fetch from authenticated API
+          const headers = await getAuthHeaders()
+          if (headers.Authorization) {
+            const res = await fetch('/api/bookings/me', { headers })
+            if (res.ok) {
+              const userBookings = await res.json()
+              const list = type === 'service' ? userBookings.service : (type === 'equipment' ? userBookings.equipment : userBookings.studio)
+              data = list.find((item: any) => String(item.id) === String(id))
+            }
           }
         }
 

@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { sanitizeInput } from '../../lib/sanitize'
 
 // 1. Studio Booking Validation Schema
 export const StudioBookingSchema = z.object({
@@ -11,10 +12,11 @@ export const StudioBookingSchema = z.object({
   end_time: z.string().optional(),
   time_slots: z.array(z.string()).optional(),
   guest_count: z.number().int().positive().optional(),
-  customer_name: z.string().min(2, 'Customer name must be at least 2 characters').max(100, 'Customer name too long'),
+  customer_name: z.string().min(2, 'Customer name must be at least 2 characters').max(100, 'Customer name too long').transform(sanitizeInput),
   customer_email: z.string().email('Invalid email address'),
   total_price: z.number().nonnegative('Total price cannot be negative'),
-  status: z.enum(['Confirmed', 'Pending', 'Cancelled']).optional()
+  status: z.enum(['Confirmed', 'Pending', 'Cancelled']).optional(),
+  bot_check: z.string().optional()
 })
 
 // 2. Service Booking Validation Schema
@@ -24,10 +26,11 @@ export const ServiceBookingSchema = z.object({
   service_title_ar: z.string().optional(),
   booking_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Booking date must be in YYYY-MM-DD format'),
   time_slot: z.string().min(1, 'Time slot is required'),
-  customer_name: z.string().min(2, 'Customer name must be at least 2 characters').max(100, 'Customer name too long'),
+  customer_name: z.string().min(2, 'Customer name must be at least 2 characters').max(100, 'Customer name too long').transform(sanitizeInput),
   customer_email: z.string().email('Invalid email address'),
   total_price: z.number().nonnegative('Total price cannot be negative'),
-  status: z.enum(['Confirmed', 'Pending', 'Cancelled']).optional()
+  status: z.enum(['Confirmed', 'Pending', 'Cancelled']).optional(),
+  bot_check: z.string().optional()
 })
 
 // 3. Equipment Booking Validation Schema
@@ -39,10 +42,11 @@ export const EquipmentBookingSchema = z.object({
   end_date: z.string().optional(),
   start_time: z.string().optional(),
   end_time: z.string().optional(),
-  customer_name: z.string().min(2, 'Customer name must be at least 2 characters').max(100, 'Customer name too long'),
+  customer_name: z.string().min(2, 'Customer name must be at least 2 characters').max(100, 'Customer name too long').transform(sanitizeInput),
   customer_email: z.string().email('Invalid email address'),
   total_price: z.number().nonnegative('Total price cannot be negative'),
-  status: z.enum(['Confirmed', 'Pending', 'Cancelled']).optional()
+  status: z.enum(['Confirmed', 'Pending', 'Cancelled']).optional(),
+  bot_check: z.string().optional()
 })
 
 // 4. Login & Authentication Schema
@@ -54,9 +58,9 @@ export const LoginSchema = z.object({
 // 5. Review Validation Schema
 export const ReviewSchema = z.object({
   target_id: z.string().min(1, 'Target studio or service ID is required'),
-  author_name: z.string().min(2, 'Author name must be at least 2 characters').max(50, 'Author name max 50 characters'),
+  author_name: z.string().min(2, 'Author name must be at least 2 characters').max(50, 'Author name max 50 characters').transform(sanitizeInput),
   rating: z.number().min(1, 'Rating must be at least 1').max(5, 'Rating maximum is 5'),
-  comment: z.string().min(3, 'Comment must be at least 3 characters').max(500, 'Comment max 500 characters')
+  comment: z.string().min(3, 'Comment must be at least 3 characters').max(500, 'Comment max 500 characters').transform(sanitizeInput)
 })
 
 // 6. Coupon Validation Schema

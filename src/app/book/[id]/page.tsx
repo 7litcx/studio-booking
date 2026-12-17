@@ -8,7 +8,18 @@ import { Button } from '../../../components/ui/button'
 import { Input } from '../../../components/ui/input'
 import { toast } from 'sonner'
 import { useLanguage } from '../../../lib/LanguageContext'
-import { getStudioAvailability, formatDate, getStudios, createBooking, createAuthenticatedBookingDetails, Studio, getEquipment, getBookings, Booking as StudioBooking } from '../../../lib/availability'
+import {
+  formatDate,
+  getStudios,
+  createAuthenticatedBookingDetails,
+  Studio,
+  getEquipment,
+  getPublicStudioAvailability,
+  hasIntervalOverlap,
+  validateCouponCode,
+  PublicStudioAvailabilitySlot,
+  MaintenancePeriod,
+} from '../../../lib/availability'
 import { supabase, isSupabaseConfigured } from '../../../lib/supabaseClient'
 import { SarSymbol } from '../../../components/SarSymbol'
 import { useAuth } from '../../../lib/AuthContext'
@@ -31,14 +42,14 @@ const WEEKDAY_NAMES = {
 
 const getTimeSlots = (lang: string) => {
   const slots = []
-  for (let hour = 8; hour <= 22; hour++) {
-    for (let min of [0, 30]) {
+  for (let hour = 9; hour <= 22; hour++) {
+    for (const min of [0, 30]) {
       if (hour === 22 && min === 30) continue
       const time24 = `${String(hour).padStart(2, '0')}:${String(min).padStart(2, '0')}`
       const isPM = hour >= 12
       const displayHour = hour > 12 ? hour - 12 : hour === 0 ? 12 : hour
-      const period = lang === 'ar' 
-        ? (isPM ? 'م' : 'ص') 
+      const period = lang === 'ar'
+        ? (isPM ? 'م' : 'ص')
         : (isPM ? 'PM' : 'AM')
       const displayHourStr = String(displayHour).padStart(2, '0')
       const minutesStr = String(min).padStart(2, '0')
@@ -57,7 +68,7 @@ const generateTimeSlots = (startTime: string, durationHours: string): string[] =
   const [hourStr, minStr] = startTime.split(':')
   let hour = parseInt(hourStr, 10)
   let min = parseInt(minStr, 10)
-  
+
   const totalHalfHours = Math.round(parseFloat(durationHours) * 2)
   for (let i = 0; i < totalHalfHours; i++) {
     slots.push(`${String(hour).padStart(2, '0')}:${String(min).padStart(2, '0')}`)
@@ -76,14 +87,15 @@ export default function Booking() {
   const router = useRouter()
   const { t, language } = useLanguage()
   const [step, setStep] = useState(1)
-  
+
   const [currentStudio, setCurrentStudio] = useState<Studio | null>(null)
 
   useEffect(() => {
     async function loadStudio() {
-      if (isSupabaseConfigured && supabase) {
+      const sb = supabase
+      if (isSupabaseConfigured && sb) {
         try {
-          const { data, error } = await supabase.from('studios').select('*').eq('id', id || '1').single()
+          const { data, error } = await sb.from('studios').select('*').eq('id', id || '1').single()
           if (data && !error) {
             setCurrentStudio({
               id: String(data.id),
@@ -100,7 +112,8 @@ export default function Booking() {
               amenities: data.amenities || [],
               amenitiesAr: data.amenities_ar || [],
               equipment: data.equipment || [],
-              equipmentAr: data.equipment_ar || []
+              equipmentAr: data.equipment_ar || [],
+              maintenance_periods: Array.isArray(data.maintenance_periods) ? data.maintenance_periods : []
             })
             return
           }
@@ -121,46 +134,58 @@ export default function Booking() {
   const [guestCount, setGuestCount] = useState(1)
   const [selectedEquipment, setSelectedEquipment] = useState<string[]>([])
   const [equipmentOptions, setEquipmentOptions] = useState<any[]>(FALLBACK_EQUIPMENT_OPTIONS)
-  const [existingBookings, setExistingBookings] = useState<StudioBooking[]>([])
+  const [existingBookings, setExistingBookings] = useState<PublicStudioAvailabilitySlot[]>([])
+  const [maintenancePeriods, setMaintenancePeriods] = useState<MaintenancePeriod[]>([])
+  const [isSubmitting, setIsSubmitting] = useState(false)
 
-  // Load existing studio bookings and subscribe to Realtime changes
+  // Load existing studio bookings and maintenance periods via public availability API
   useEffect(() => {
+    const targetStudioId = id || '1'
     async function fetchStudioBookings() {
       try {
-        const bookings = await getBookings()
-        setExistingBookings(bookings)
+        const avail = await getPublicStudioAvailability(targetStudioId)
+        setExistingBookings(avail.bookings)
+        setMaintenancePeriods(avail.maintenance_periods)
       } catch (err) {
         console.error("Error loading studio bookings:", err)
       }
     }
     fetchStudioBookings()
 
-    if (isSupabaseConfigured && supabase) {
-      const channel = supabase
-        .channel('realtime:studio_bookings')
+    const sb = supabase
+    if (isSupabaseConfigured && sb) {
+      const channel = sb
+        .channel(`realtime:studio_bookings:${targetStudioId}`)
         .on('postgres_changes', { event: '*', schema: 'public', table: 'bookings' }, () => {
           fetchStudioBookings()
         })
         .subscribe()
 
       return () => {
-        supabase.removeChannel(channel)
+        sb.removeChannel(channel)
       }
     }
-  }, [])
+  }, [id])
 
   // Helper to check if a specific time slot is already booked for this studio and date
   const isTimeSlotBooked = (startTimeVal: string, durationHours: string) => {
     if (!startTimeVal || !date) return false
     const currentStudioId = id || '1'
     const requestedSlots = generateTimeSlots(startTimeVal, durationHours)
-    
-    // Find active bookings for the same studio and same date
-    const bookedTimeSlotsForDate = existingBookings
-      .filter(b => String(b.studio_id) === String(currentStudioId) && b.booking_date === date && b.status !== 'Cancelled')
-      .flatMap(b => b.time_slots || [])
+    const [sH, sM] = startTimeVal.split(':').map(Number)
+    const totalMin = sH * 60 + sM + Math.round((parseFloat(durationHours) || 1) * 60)
+    const reqEnd = `${String(Math.floor(totalMin / 60)).padStart(2, '0')}:${String(totalMin % 60).padStart(2, '0')}`
 
-    return requestedSlots.some(slot => bookedTimeSlotsForDate.includes(slot))
+    return existingBookings.some(b => {
+      if (String(b.studio_id) !== String(currentStudioId) || b.booking_date !== date || b.status === 'Cancelled') {
+        return false
+      }
+      if (b.start_time && b.end_time && hasIntervalOverlap(startTimeVal, reqEnd, b.start_time, b.end_time)) {
+        return true
+      }
+      const bookedSlots = b.time_slots || []
+      return requestedSlots.some(slot => bookedSlots.includes(slot))
+    })
   }
 
   useEffect(() => {
@@ -177,6 +202,7 @@ export default function Booking() {
     }
     loadEquipment()
   }, [])
+
   const [name, setName] = useState('')
   const [email, setEmail] = useState('')
   const [phone, setPhone] = useState('')
@@ -184,7 +210,7 @@ export default function Booking() {
   // Coupon state
   const [couponCode, setCouponCode] = useState('')
   const [appliedCoupon, setAppliedCoupon] = useState<string | null>(null)
-  const [couponDiscount, setCouponDiscount] = useState(0)
+  const [couponDiscountAmount, setCouponDiscountAmount] = useState(0)
   const [couponError, setCouponError] = useState('')
 
   const { user } = useAuth()
@@ -200,15 +226,21 @@ export default function Booking() {
   // Calendar navigation states
   const [currentCalendarDate, setCurrentCalendarDate] = useState(new Date())
 
-  const availableDates = getStudioAvailability(id || '1')
   const todayStr = formatDate(new Date())
 
   const isPast = (dateStr: string) => {
     return dateStr < todayStr
   }
 
+  const isDateInMaintenance = (dateStr: string) => {
+    const periods = maintenancePeriods.length > 0
+      ? maintenancePeriods
+      : (currentStudio?.maintenance_periods || [])
+    return periods.some(m => dateStr >= m.start_date && dateStr <= m.end_date)
+  }
+
   const toggleEquipment = (eqId: string) => {
-    setSelectedEquipment(prev => 
+    setSelectedEquipment(prev =>
       prev.includes(eqId) ? prev.filter(item => item !== eqId) : [...prev, eqId]
     )
   }
@@ -223,6 +255,10 @@ export default function Booking() {
         toast.error(language === 'ar' ? 'تاريخ الحجز لا يمكن أن يكون في الماضي!' : 'Booking date cannot be in the past!')
         return
       }
+      if (isDateInMaintenance(date)) {
+        toast.error(language === 'ar' ? 'الاستوديو في فترة صيانة بهذا التاريخ' : 'Studio is under scheduled maintenance on this date')
+        return
+      }
       const studioCap = currentStudio?.capacity || 50
       if (guestCount > studioCap) {
         toast.error(language === 'ar' ? `عدد الضيوف يتجاوز سعة الاستوديو القصوى (${studioCap} أشخاص)!` : `Guest count exceeds maximum studio capacity of ${studioCap}!`)
@@ -235,32 +271,53 @@ export default function Booking() {
     setStep(prev => prev + 1)
   }
 
-  const handleApplyCoupon = (e: React.FormEvent) => {
+  const calculateSubtotal = () => {
+    const baseRate = currentStudio ? currentStudio.price : 150
+    const hours = parseFloat(duration) || 1
+    const equipmentCost = selectedEquipment.reduce((acc, eqId) => {
+      const eq = equipmentOptions.find(o => o.id === eqId)
+      return acc + (eq ? eq.price : 0)
+    }, 0)
+    return Math.round((baseRate * hours) + equipmentCost)
+  }
+
+  const calculateTotal = () => {
+    return Math.max(0, calculateSubtotal() - couponDiscountAmount)
+  }
+
+  const handleApplyCoupon = async (e: React.FormEvent) => {
     e.preventDefault()
     setCouponError('')
     const code = couponCode.trim().toUpperCase()
     if (!code) return
 
-    if (code === 'LUMIERE20') {
-      setAppliedCoupon('LUMIERE20')
-      setCouponDiscount(20)
-      toast.success(language === 'ar' ? 'تم تطبيق كوبون الخصم بنجاح (خصم 20%)!' : 'Coupon applied successfully (20% off)!')
-    } else if (code === 'SAVE10') {
-      setAppliedCoupon('SAVE10')
-      setCouponDiscount(10)
-      toast.success(language === 'ar' ? 'تم تطبيق كوبون الخصم بنجاح (خصم 10%)!' : 'Coupon applied successfully (10% off)!')
-    } else if (code === 'WELCOME50') {
-      setAppliedCoupon('WELCOME50')
-      setCouponDiscount(50)
-      toast.success(language === 'ar' ? 'تم تطبيق كوبون الخصم بنجاح (خصم 50%)!' : 'Coupon applied successfully (50% off)!')
-    } else {
-      setCouponError(language === 'ar' ? 'كوبون الخصم غير صالح' : 'Invalid coupon code')
-      toast.error(language === 'ar' ? 'كوبون الخصم غير صالح' : 'Invalid coupon code')
+    const validation = await validateCouponCode(code, calculateSubtotal())
+    if (!validation.valid) {
+      setAppliedCoupon(null)
+      setCouponDiscountAmount(0)
+      const msg = validation.error || (language === 'ar' ? 'كوبون الخصم غير صالح' : 'Invalid coupon code')
+      setCouponError(msg)
+      toast.error(msg)
+      return
     }
+
+    setAppliedCoupon(validation.code || code)
+    setCouponDiscountAmount(validation.discount_amount || 0)
+    toast.success(
+      language === 'ar'
+        ? `تم تطبيق كوبون الخصم بنجاح (خصم ${validation.discount_amount || 0} ر.س)!`
+        : `Coupon applied (${validation.discount_amount || 0} SAR off)!`
+    )
   }
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
+    if (!user) {
+      toast.error(language === 'ar' ? 'يرجى تسجيل الدخول لإتمام الحجز' : 'Please sign in to complete your booking')
+      router.push('/login')
+      return
+    }
+
     if (!name || !email || !phone) {
       toast.error(t('book.errorContact'))
       return
@@ -268,6 +325,11 @@ export default function Booking() {
 
     if (isPast(date)) {
       toast.error(language === 'ar' ? 'تاريخ الحجز لا يمكن أن يكون في الماضي!' : 'Booking date cannot be in the past!')
+      return
+    }
+
+    if (isDateInMaintenance(date)) {
+      toast.error(language === 'ar' ? 'الاستوديو في فترة صيانة بهذا التاريخ' : 'Studio is under scheduled maintenance on this date')
       return
     }
 
@@ -286,26 +348,34 @@ export default function Booking() {
     const slots = generateTimeSlots(time, duration)
     const startTimeVal = time || '09:00'
     const [h, m] = startTimeVal.split(':').map(Number)
-    const totalMin = h * 60 + m + Math.round(parseFloat(duration) * 60)
+    const totalMin = h * 60 + m + Math.round((parseFloat(duration) || 1) * 60)
+    if (totalMin > 23 * 60) {
+      toast.error(language === 'ar' ? 'يجب أن ينتهي الحجز قبل الساعة 11:00 مساءً.' : 'Bookings must end by 11:00 PM.')
+      return
+    }
     const endH = Math.floor(totalMin / 60)
     const endM = totalMin % 60
     const endTimeVal = `${String(endH).padStart(2, '0')}:${String(endM).padStart(2, '0')}`
 
-    createAuthenticatedBookingDetails('studio', {
-      studio_id: id || '1',
-      studio_name: currentStudio?.name || 'Studio Room',
-      studio_name_ar: currentStudio?.nameAr || 'غرفة استوديو',
-      booking_date: date,
-      start_time: startTimeVal,
-      end_time: endTimeVal,
-      guest_count: guestCount,
-      time_slots: slots,
-      customer_name: phone ? `${name} | ${phone}` : name,
-      customer_email: email,
-      total_price: total,
-      status: 'Confirmed'
-    }).then((result) => {
-      if ('error' in result) {
+    setIsSubmitting(true)
+    try {
+      const result = await createAuthenticatedBookingDetails('studio', {
+        studio_id: id || '1',
+        studio_name: currentStudio?.name || 'Studio Room',
+        studio_name_ar: currentStudio?.nameAr || 'غرفة استوديو',
+        booking_date: date,
+        start_time: startTimeVal,
+        end_time: endTimeVal,
+        guest_count: guestCount,
+        time_slots: slots,
+        equipment_ids: selectedEquipment.length > 0 ? selectedEquipment : undefined,
+        coupon_code: appliedCoupon || undefined,
+        customer_name: phone ? `${name} | ${phone}` : name,
+        customer_email: email,
+        total_price: total,
+        status: 'Pending'
+      })
+      if (!result.success) {
         toast.error(result.error || (language === 'ar' ? 'فشل في إنشاء الحجز' : 'Failed to create booking'))
         return
       }
@@ -313,30 +383,19 @@ export default function Booking() {
       setTimeout(() => {
         router.push('/dashboard')
       }, 1500)
-    })
-  }
-
-  const calculateTotal = () => {
-    const baseRate = currentStudio ? currentStudio.price : 150
-    const equipmentCost = selectedEquipment.reduce((acc, eqId) => {
-      const eq = equipmentOptions.find(o => o.id === eqId)
-      return acc + (eq ? eq.price : 0)
-    }, 0)
-    const subtotal = (baseRate * parseInt(duration)) + equipmentCost
-    if (couponDiscount > 0) {
-      return Math.round(subtotal * (1 - couponDiscount / 100))
+    } finally {
+      setIsSubmitting(false)
     }
-    return subtotal
   }
 
   // Calendar calculations
   const currentMonth = currentCalendarDate.getMonth()
   const currentYear = currentCalendarDate.getFullYear()
-  
+
   const firstDayIndex = new Date(currentYear, currentMonth, 1).getDay()
   const totalDays = new Date(currentYear, currentMonth + 1, 0).getDate()
-  
-  const daysArray = []
+
+  const daysArray: (string | null)[] = []
   for (let i = 0; i < firstDayIndex; i++) {
     daysArray.push(null)
   }
@@ -387,7 +446,7 @@ export default function Booking() {
                 <CalendarIcon className="w-8 h-8 text-primary" />
                 <span>{t('book.step1Title')}</span>
               </h2>
-              
+
               <div className="grid grid-cols-1 md:grid-cols-2 gap-8 items-start">
                 {/* Premium Custom Calendar */}
                 <div className="space-y-4 glass-card p-6 rounded-3xl border border-border">
@@ -409,14 +468,14 @@ export default function Booking() {
                         {day}
                       </span>
                     ))}
-                    
+
                     {daysArray.map((dayData, idx) => {
                       if (dayData === null) {
                         return <div key={`empty-${idx}`} />
                       }
 
                       const dayNum = idx + 1 - firstDayIndex
-                      const isAvailable = availableDates.includes(dayData) && !isPast(dayData)
+                      const isAvailable = !isPast(dayData) && !isDateInMaintenance(dayData)
                       const isSelected = date === dayData
 
                       return (
@@ -436,8 +495,8 @@ export default function Booking() {
                         >
                           {dayNum}
                         </button>
-                      )}
-                    )}
+                      )
+                    })}
                   </div>
 
                   {date && (
@@ -465,11 +524,13 @@ export default function Booking() {
                           {language === 'ar' ? 'اختر وقت البدء' : 'Select start time'}
                         </option>
                         {getTimeSlots(language).map((slot) => {
-                          const isBooked = isTimeSlotBooked(slot.value, duration)
+                          const [slotHour, slotMinute] = slot.value.split(':').map(Number)
+                          const exceedsClosing = slotHour * 60 + slotMinute + (parseFloat(duration) || 1) * 60 > 23 * 60
+                          const isBooked = exceedsClosing || isTimeSlotBooked(slot.value, duration)
                           return (
-                            <option 
-                              key={slot.value} 
-                              value={slot.value} 
+                            <option
+                              key={slot.value}
+                              value={slot.value}
                               disabled={isBooked}
                               className={`bg-background ${isBooked ? 'text-rose-400 opacity-50 font-semibold' : 'text-foreground'}`}
                             >
@@ -491,7 +552,7 @@ export default function Booking() {
                         <button
                           type="button"
                           onClick={() => setDuration(prev => {
-                            const val = parseInt(prev) || 1
+                            const val = parseInt(prev, 10) || 1
                             return String(Math.max(1, val - 1))
                           })}
                           className="w-8 h-8 rounded-lg flex items-center justify-center text-foreground/75 hover:text-white hover:bg-primary cursor-pointer transition-all active:scale-90"
@@ -501,19 +562,19 @@ export default function Booking() {
                         <input
                           type="number"
                           min="1"
-                          max="24"
+                          max="14"
                           value={duration}
                           onChange={e => {
-                            const val = parseInt(e.target.value) || 1
-                            setDuration(String(Math.max(1, val)))
+                            const val = parseInt(e.target.value, 10) || 1
+                            setDuration(String(Math.min(14, Math.max(1, val))))
                           }}
                           className="bg-transparent text-center font-bold text-foreground w-12 focus:outline-none [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none text-base"
                         />
                         <button
                           type="button"
                           onClick={() => setDuration(prev => {
-                            const val = parseInt(prev) || 1
-                            return String(Math.min(24, val + 1))
+                            const val = parseInt(prev, 10) || 1
+                            return String(Math.min(14, val + 1))
                           })}
                           className="w-8 h-8 rounded-lg flex items-center justify-center text-foreground/75 hover:text-white hover:bg-primary cursor-pointer transition-all active:scale-90"
                         >
@@ -554,7 +615,7 @@ export default function Booking() {
                           max={currentStudio?.capacity || 50}
                           value={guestCount}
                           onChange={e => {
-                            const val = parseInt(e.target.value) || 1
+                            const val = parseInt(e.target.value, 10) || 1
                             const maxCap = currentStudio?.capacity || 50
                             if (val > maxCap) {
                               toast.warning(language === 'ar' ? `الحد الأقصى لعدد الضيوف هو ${maxCap}` : `Maximum capacity is ${maxCap}`)
@@ -604,10 +665,10 @@ export default function Booking() {
                 <h2 className="text-3xl font-cinematic font-bold text-foreground">{t('book.step2Title')}</h2>
                 <p className="text-muted-foreground mt-2">{t('book.step2Desc')}</p>
               </div>
-              
+
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 {equipmentOptions.map((eq) => (
-                  <div 
+                  <div
                     key={eq.id}
                     onClick={() => toggleEquipment(eq.id)}
                     className={`p-6 rounded-2xl border cursor-pointer transition-all flex justify-between items-center ${
@@ -654,7 +715,7 @@ export default function Booking() {
               className="space-y-8"
             >
               <h2 className="text-3xl font-cinematic font-bold text-foreground">{t('book.step3Title')}</h2>
-              
+
               <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
                 {/* Details Summary */}
                 <div className="p-6 rounded-3xl glass border border-border space-y-6">
@@ -689,25 +750,21 @@ export default function Booking() {
                         })}
                       </div>
                     )}
-                    
+
                     {/* Subtotal & Discount Breakdown */}
                     <div className="pt-3 border-t border-border space-y-2">
                       <div className="flex justify-between text-xs text-muted-foreground items-center">
                         <span>{language === 'ar' ? 'المجموع الفرعي' : 'Subtotal'}</span>
                         <span className="flex items-center gap-1 font-semibold">
-                          <span>
-                            {(currentStudio ? currentStudio.price : 150) * parseInt(duration) + selectedEquipment.reduce((acc, eqId) => acc + (equipmentOptions.find(o => o.id === eqId)?.price || 0), 0)}
-                          </span>
+                          <span>{calculateSubtotal()}</span>
                           <SarSymbol className="w-4 h-4 text-primary shrink-0" />
                         </span>
                       </div>
-                      {couponDiscount > 0 && (
+                      {couponDiscountAmount > 0 && (
                         <div className="flex justify-between text-xs text-green-500 font-semibold items-center">
-                          <span>{language === 'ar' ? 'الخصم المطبق' : 'Applied Discount'} ({couponDiscount}%)</span>
+                          <span>{language === 'ar' ? 'الخصم المطبق' : 'Applied Discount'}</span>
                           <span className="flex items-center gap-1">
-                            <span>
-                              -{Math.round(((currentStudio ? currentStudio.price : 150) * parseInt(duration) + selectedEquipment.reduce((acc, eqId) => acc + (equipmentOptions.find(o => o.id === eqId)?.price || 0), 0)) * couponDiscount / 100)}
-                            </span>
+                            <span>-{couponDiscountAmount}</span>
                             <SarSymbol className="w-4 h-4 text-green-500 shrink-0" />
                           </span>
                         </div>
@@ -729,17 +786,17 @@ export default function Booking() {
                         {language === 'ar' ? 'كوبون الخصم' : 'Discount Coupon'}
                       </label>
                       <div className="flex gap-2">
-                        <Input 
-                          placeholder={language === 'ar' ? 'مثال: SAVE10' : 'e.g. SAVE10'} 
-                          value={couponCode} 
+                        <Input
+                          placeholder={language === 'ar' ? 'مثال: LUMIERE10' : 'e.g. LUMIERE10'}
+                          value={couponCode}
                           onChange={e => {
                             setCouponCode(e.target.value)
                             setCouponError('')
                           }}
                           className="bg-foreground/[0.03] border-border h-10 rounded-xl text-foreground text-xs focus:border-primary/50"
                         />
-                        <Button 
-                          type="button" 
+                        <Button
+                          type="button"
                           onClick={handleApplyCoupon}
                           className="bg-primary hover:bg-primary-velvet text-white rounded-xl h-10 px-4 text-xs font-semibold shrink-0"
                         >
@@ -761,9 +818,9 @@ export default function Booking() {
                 <form onSubmit={handleSubmit} className="space-y-4">
                   <div className="space-y-2">
                     <label className="text-sm font-medium text-muted-foreground">{t('book.fullName')}</label>
-                    <Input 
-                      placeholder={t('book.namePlaceholder')} 
-                      value={name} 
+                    <Input
+                      placeholder={t('book.namePlaceholder')}
+                      value={name}
                       onChange={e => setName(e.target.value)}
                       className="bg-foreground/[0.03] border-border h-12 rounded-xl text-foreground focus:border-primary/50 focus-visible:ring-primary focus-visible:border-primary"
                       required
@@ -771,10 +828,10 @@ export default function Booking() {
                   </div>
                   <div className="space-y-2">
                     <label className="text-sm font-medium text-muted-foreground">{t('book.emailAddress')}</label>
-                    <Input 
+                    <Input
                       type="email"
-                      placeholder={t('book.emailPlaceholder')} 
-                      value={email} 
+                      placeholder={t('book.emailPlaceholder')}
+                      value={email}
                       onChange={e => setEmail(e.target.value)}
                       className="bg-foreground/[0.03] border-border h-12 rounded-xl text-foreground focus:border-primary/50 focus-visible:ring-primary focus-visible:border-primary"
                       required
@@ -782,10 +839,10 @@ export default function Booking() {
                   </div>
                   <div className="space-y-2">
                     <label className="text-sm font-medium text-muted-foreground">{t('book.phoneNumber')}</label>
-                    <Input 
+                    <Input
                       type="tel"
-                      placeholder={t('book.phonePlaceholder')} 
-                      value={phone} 
+                      placeholder={t('book.phonePlaceholder')}
+                      value={phone}
                       onChange={e => setPhone(e.target.value)}
                       className="bg-foreground/[0.03] border-border h-12 rounded-xl text-foreground focus:border-primary/50 focus-visible:ring-primary focus-visible:border-primary"
                       required
@@ -795,7 +852,7 @@ export default function Booking() {
                     <Button type="button" variant="ghost" onClick={() => setStep(2)} className="flex-1 h-12 rounded-full border border-border text-foreground">
                       {t('book.back')}
                     </Button>
-                    <Button type="submit" className="flex-1 bg-primary hover:bg-primary-velvet h-12 rounded-full shadow-[0_0_40px_rgba(177,18,38,0.3)] text-white">
+                    <Button type="submit" disabled={isSubmitting} className="flex-1 bg-primary hover:bg-primary-velvet h-12 rounded-full shadow-[0_0_40px_rgba(177,18,38,0.3)] text-white">
                       {t('book.reserveNow')}
                     </Button>
                   </div>

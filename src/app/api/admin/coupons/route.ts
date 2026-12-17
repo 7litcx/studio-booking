@@ -45,7 +45,7 @@ export async function POST(request: Request) {
   if (!parsed.success) return NextResponse.json({ error: 'Invalid coupon payload.' }, { status: 400 })
 
   const dbRow = toCouponDbRow(parsed.data)
-  const { error } = await supabaseAdmin.from('coupons').upsert(dbRow)
+  const { error } = await supabaseAdmin.from('coupons').upsert(dbRow, { onConflict: 'code' })
   if (error) return NextResponse.json({ error: 'Could not save coupon.' }, { status: 500 })
 
   return NextResponse.json({ success: true })
