@@ -30,6 +30,14 @@ import {
 import { supabase, isSupabaseConfigured } from '../../../lib/supabaseClient'
 import { useAuth } from '../../../lib/AuthContext'
 import { toast } from 'sonner'
+import PaymentMethodSelector from '../../../components/PaymentMethodSelector'
+import {
+  DEFAULT_WORKSPACE_SETTINGS,
+  fetchWorkspaceSettings,
+  computeVatBreakdown,
+  type PaymentMethod,
+  type WorkspaceSettings,
+} from '../../../lib/workspaceSettings'
 
 interface Review {
   id: string
@@ -37,15 +45,8 @@ interface Review {
   author_name: string
   rating: number
   comment: string
+  is_approved?: boolean
   created_at: string
-}
-
-const DEFAULT_REVIEWS: Record<string, Review[]> = {
-  "default": [
-    { id: "rev_1", service_id: "all", author_name: "خالد السفياني", rating: 5, comment: "خدمة احترافية جداً! طاقم العمل متعاون والدقة في المواعيد ممتازة. النتيجة كانت أعلى من توقعاتي.", created_at: "2026-07-15T11:00:00Z" },
-    { id: "rev_2", service_id: "all", author_name: "ريم الحربي", rating: 5, comment: "تم تنفيذ الخدمة بأسلوب سينمائي رائع وكان التوجيه متقناً للغاية.", created_at: "2026-07-18T16:20:00Z" },
-    { id: "rev_3", service_id: "all", author_name: "Sami Al-Mansoor", rating: 4, comment: "High quality production and smooth booking process. Strongly recommended.", created_at: "2026-07-20T09:45:00Z" }
-  ]
 }
 
 export default function ServiceDetailsPage() {
@@ -72,6 +73,12 @@ export default function ServiceDetailsPage() {
   const [customerPhone, setCustomerPhone] = useState('')
   const [customerEmail, setCustomerEmail] = useState('')
   const [notes, setNotes] = useState('')
+  const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('mada')
+  const [workspace, setWorkspace] = useState<WorkspaceSettings>(DEFAULT_WORKSPACE_SETTINGS)
+
+  useEffect(() => {
+    fetchWorkspaceSettings().then(setWorkspace)
+  }, [])
 
   const [existingBookings, setExistingBookings] = useState<PublicServiceAvailabilitySlot[]>([])
   const [isSubmittingBooking, setIsSubmittingBooking] = useState(false)
@@ -125,7 +132,7 @@ export default function ServiceDetailsPage() {
       const bList = await getPublicServiceAvailability(targetId)
       setExistingBookings(bList)
 
-      // Load Reviews
+      // Load Approved Real Reviews
       let loadedReviews: Review[] = []
       const sb = supabase
       if (isSupabaseConfigured && sb && currentService) {
@@ -136,35 +143,21 @@ export default function ServiceDetailsPage() {
             .eq('service_id', currentService.id)
             .order('created_at', { ascending: false })
           if (data && data.length > 0) {
-            loadedReviews = data.map((r: any) => ({
-              id: String(r.id),
-              service_id: String(r.service_id),
-              author_name: r.author_name || 'Anonymous',
-              rating: Number(r.rating || 5),
-              comment: r.comment || '',
-              created_at: r.created_at || new Date().toISOString()
-            }))
+            loadedReviews = data
+              .filter((r: any) => r.is_approved === undefined || r.is_approved === true)
+              .map((r: any) => ({
+                id: String(r.id),
+                service_id: String(r.service_id),
+                author_name: r.author_name || 'Customer',
+                rating: Number(r.rating || 5),
+                comment: r.comment || '',
+                is_approved: r.is_approved,
+                created_at: r.created_at || new Date().toISOString()
+              }))
           }
         } catch (e) {
           console.warn("Could not check service reviews table:", e)
         }
-      }
-
-      const localKey = `service_reviews_${serviceId}`
-      const localReviewsStr = localStorage.getItem(localKey)
-      if (localReviewsStr) {
-        try {
-          const parsed = JSON.parse(localReviewsStr)
-          if (Array.isArray(parsed)) {
-            loadedReviews = [...parsed, ...loadedReviews]
-          }
-        } catch {
-          // Ignore invalid localStorage entry
-        }
-      }
-
-      if (loadedReviews.length === 0) {
-        loadedReviews = DEFAULT_REVIEWS[serviceId] || DEFAULT_REVIEWS["default"]
       }
 
       setReviews(loadedReviews)
@@ -252,6 +245,12 @@ export default function ServiceDetailsPage() {
     try {
       const titleAr = serviceInfo.titleAr || serviceInfo.title
       const titleEn = serviceInfo.title
+      const vatRes = computeVatBreakdown(
+        serviceInfo.price,
+        workspace.vat_enabled,
+        workspace.vat_rate ?? 0.15,
+        workspace.vat_mode ?? 'inclusive'
+      )
 
       const result = await createAuthenticatedBookingDetails('service', {
         service_id: String(serviceInfo.id),
@@ -261,7 +260,8 @@ export default function ServiceDetailsPage() {
         time_slot: selectedSlot,
         customer_name: `${customerName} | ${customerPhone} ${notes ? `(${notes})` : ''}`,
         customer_email: customerEmail,
-        total_price: serviceInfo.price,
+        total_price: Math.round(vatRes.grandTotal),
+        payment_method: paymentMethod,
         status: 'Pending'
       })
       if (!result.success) {
@@ -285,6 +285,11 @@ export default function ServiceDetailsPage() {
   const handleSubmitReview = async (e: React.FormEvent) => {
     e.preventDefault()
     if (!serviceInfo) return
+    if (!user) {
+      toast.error(isAr ? 'يرجى تسجيل الدخول بحساب لديه حجز فعلي لإضافة تقييم' : 'Please sign in with an account that has booked this service to review')
+      router.push('/login')
+      return
+    }
     if (!newAuthor.trim() || !newComment.trim()) {
       toast.error(isAr ? 'يرجى ملء جميع الحقول المطلوبة' : 'Please fill all required fields')
       return
@@ -293,49 +298,29 @@ export default function ServiceDetailsPage() {
     setIsSubmittingReview(true)
 
     try {
-      if (user) {
-        const res = await submitPublicReview({
-          target_type: 'service',
-          target_id: String(serviceInfo.id),
-          author_name: newAuthor.trim(),
-          rating: newRating,
-          comment: newComment.trim(),
-        })
-        if (res.success && res.review) {
-          setReviews(prev => [res.review, ...prev])
-          toast.success(isAr ? 'تم تقديم تقييمك بنجاح!' : 'Your review was submitted successfully!')
-          setNewAuthor('')
-          setNewRating(5)
-          setNewComment('')
-          return
-        }
-        toast.error(res.error || (isAr ? 'تعذر حفظ التقييم في قاعدة البيانات' : 'Could not save review'))
-        return
-      }
-
-      const reviewObj: Review = {
-        id: 'rev_' + Date.now(),
-        service_id: String(serviceInfo.id),
+      const res = await submitPublicReview({
+        target_type: 'service',
+        target_id: String(serviceInfo.id),
         author_name: newAuthor.trim(),
         rating: newRating,
         comment: newComment.trim(),
-        created_at: new Date().toISOString()
+      })
+      if (res.success) {
+        toast.success(
+          isAr
+            ? 'تم استلام تقييمك بنجاح وسيُعرض للجمهور بعد مراجعة إدارة الاستوديو.'
+            : 'Thank you! Your review was submitted and will appear after owner approval.'
+        )
+        setNewAuthor('')
+        setNewRating(5)
+        setNewComment('')
+        return
       }
-
-      const localKey = `service_reviews_${serviceInfo.id}`
-      let localReviews: Review[] = []
-      try {
-        const parsed = JSON.parse(localStorage.getItem(localKey) || '[]')
-        if (Array.isArray(parsed)) localReviews = parsed
-      } catch {
-        localReviews = []
-      }
-      localStorage.setItem(localKey, JSON.stringify([reviewObj, ...localReviews]))
-      setReviews(prev => [reviewObj, ...prev])
-      toast.success(isAr ? 'تم حفظ التقييم محلياً (سجل الدخول للنشر العام)' : 'Review saved locally (sign in to publish)')
-      setNewAuthor('')
-      setNewRating(5)
-      setNewComment('')
+      toast.error(
+        res.error?.includes('booking')
+          ? (isAr ? 'التقييمات متاحة فقط للعملاء الذين لديهم حجز مؤكد لهذه الخدمة' : res.error)
+          : (res.error || (isAr ? 'تعذر حفظ التقييم في قاعدة البيانات' : 'Could not save review'))
+      )
     } finally {
       setIsSubmittingReview(false)
     }
@@ -747,6 +732,14 @@ export default function ServiceDetailsPage() {
                     className="w-full bg-foreground/[0.04] border border-border rounded-xl px-4 py-2.5 text-xs text-foreground focus:border-primary focus:outline-none"
                   />
                 </div>
+
+                <PaymentMethodSelector
+                  value={paymentMethod}
+                  onChange={setPaymentMethod}
+                  amountBeforeVatOrInclusive={serviceInfo.price}
+                  workspace={workspace}
+                  language={language}
+                />
 
                 <Button
                   type="submit"

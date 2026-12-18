@@ -372,11 +372,11 @@ export default function Dashboard() {
         ctx.font = 'bold 40px system-ui, -apple-system, sans-serif'
         ctx.fillStyle = '#ffffff'
         ctx.textAlign = 'right'
-        ctx.fillText('استوديوهات لوميير', 1140, 95)
+        ctx.fillText('لوميرا', 1140, 95)
 
         ctx.font = '20px system-ui, -apple-system, sans-serif'
         ctx.fillStyle = '#fecdd3'
-        ctx.fillText('LUMIÈRE STUDIOS • المساحات الإبداعية الفاخرة', 1140, 145)
+        ctx.fillText('LUMIRA • نظام إدارة وحجز الاستوديوهات', 1140, 145)
 
         // Invoice Tag Box
         ctx.fillStyle = 'rgba(255, 255, 255, 0.2)'
@@ -510,14 +510,14 @@ export default function Dashboard() {
         ctx.textAlign = 'center'
         ctx.font = 'bold 18px system-ui, -apple-system, sans-serif'
         ctx.fillStyle = '#94a3b8'
-        ctx.fillText(`شكراً لاختياركم استوديوهات لوميير • جميع الحقوق محفوظة © ${new Date().getFullYear()}`, 620, 1670)
+        ctx.fillText(`شكراً لاختياركم لوميرا • جميع الحقوق محفوظة © ${new Date().getFullYear()}`, 620, 1670)
 
         // Save directly via jsPDF
         const imgData = canvas.toDataURL('image/jpeg', 0.98)
         const { jsPDF } = (window as any).jspdf
         const pdf = new jsPDF('p', 'mm', 'a4')
         pdf.addImage(imgData, 'JPEG', 0, 0, 210, 297)
-        pdf.save(`lumiere-invoice-ar-${kind}-${invoiceDisplayId}.pdf`)
+        pdf.save(`lumira-invoice-ar-${kind}-${invoiceDisplayId}.pdf`)
 
         toast.success('تم تحميل فاتورة PDF باللغة العربية بنجاح!')
         setDownloadingId(null)
@@ -545,7 +545,7 @@ export default function Dashboard() {
       const url = window.URL.createObjectURL(blob)
       const a = document.createElement('a')
       a.href = url
-      a.download = `lumiere-invoice-en-${kind}-${rawId.substring(0, 8)}.pdf`
+      a.download = `lumira-invoice-en-${kind}-${rawId.substring(0, 8)}.pdf`
       document.body.appendChild(a)
       a.click()
       window.URL.revokeObjectURL(url)
@@ -983,16 +983,24 @@ export default function Dashboard() {
                             </span>
                           </td>
                           <td className="py-4 text-end">
-                            <button
-                              onClick={() => handleDownloadPdf(item.rawId, item.kind)}
-                              disabled={downloadingId === item.rawId}
-                              className="inline-flex items-center gap-1.5 bg-primary/10 hover:bg-primary text-primary hover:text-white border border-primary/20 px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer disabled:opacity-50"
-                            >
-                              <Download className="w-3.5 h-3.5" />
-                              {downloadingId === item.rawId 
-                                ? (language === 'ar' ? 'جاري التحميل...' : 'Downloading...') 
-                                : (language === 'ar' ? 'تحميل PDF' : 'PDF Receipt')}
-                            </button>
+                            <div className="inline-flex items-center gap-2 justify-end">
+                              <Link
+                                href={`/invoice/${encodeURIComponent(item.rawId)}?type=${item.kind}`}
+                                className="inline-flex items-center gap-1 border border-border hover:bg-foreground/5 px-2.5 py-1.5 rounded-xl text-xs font-semibold text-foreground transition-colors"
+                              >
+                                {language === 'ar' ? 'عرض الفاتورة' : 'View'}
+                              </Link>
+                              <button
+                                onClick={() => handleDownloadPdf(item.rawId, item.kind)}
+                                disabled={downloadingId === item.rawId}
+                                className="inline-flex items-center gap-1.5 bg-primary/10 hover:bg-primary text-primary hover:text-white border border-primary/20 px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer disabled:opacity-50"
+                              >
+                                <Download className="w-3.5 h-3.5" />
+                                {downloadingId === item.rawId 
+                                  ? (language === 'ar' ? 'جاري التحميل...' : 'Downloading...') 
+                                  : (language === 'ar' ? 'PDF' : 'PDF')}
+                              </button>
+                            </div>
                           </td>
                         </tr>
                       ))}

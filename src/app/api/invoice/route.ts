@@ -1,8 +1,45 @@
 import { NextResponse } from 'next/server'
+import QRCode from 'qrcode'
 import { supabaseAdmin } from '@/lib/supabaseAdmin'
 import { getBearerToken, verifySession } from '@/lib/serverAuth'
 import { generateInvoicePdf, generateArabicInvoicePdf } from '@/lib/pdfGenerator'
 import { sanitizeInput } from '@/lib/sanitize'
+import { generateZatcaTlvBase64 } from '@/lib/zatcaQr'
+import { computeVatBreakdown, DEFAULT_WORKSPACE_SETTINGS } from '@/lib/workspaceSettings'
+
+async function getWorkspaceTaxInfo() {
+  try {
+    const { data, error } = await supabaseAdmin
+      .from('workspace_settings')
+      .select('business_name, business_name_ar, vat_enabled, vat_number, vat_rate, vat_mode, cr_number, national_address')
+      .eq('id', 'default')
+      .single()
+    if (!error && data) {
+      return {
+        business_name: data.business_name || DEFAULT_WORKSPACE_SETTINGS.business_name,
+        business_name_ar: data.business_name_ar || DEFAULT_WORKSPACE_SETTINGS.business_name_ar,
+        vat_enabled: data.vat_enabled !== false,
+        vat_number: data.vat_number || null,
+        vat_rate: Number(data.vat_rate ?? 0.15),
+        vat_mode: (data.vat_mode === 'exclusive' ? 'exclusive' : 'inclusive') as 'inclusive' | 'exclusive',
+        cr_number: data.cr_number || null,
+        national_address: data.national_address || null,
+      }
+    }
+  } catch {
+    // Fallback cleanly if workspace_settings table hasn't been created yet
+  }
+  return {
+    business_name: DEFAULT_WORKSPACE_SETTINGS.business_name,
+    business_name_ar: DEFAULT_WORKSPACE_SETTINGS.business_name_ar,
+    vat_enabled: DEFAULT_WORKSPACE_SETTINGS.vat_enabled,
+    vat_number: null,
+    vat_rate: DEFAULT_WORKSPACE_SETTINGS.vat_rate,
+    vat_mode: DEFAULT_WORKSPACE_SETTINGS.vat_mode,
+    cr_number: null,
+    national_address: null,
+  }
+}
 
 function calculateDurationHours(startTime?: string, endTime?: string, timeSlots?: string[]): number {
   if (timeSlots && Array.isArray(timeSlots) && timeSlots.length > 0) {
@@ -200,11 +237,35 @@ export async function GET(req: Request) {
     invoiceData.customerEmail = sanitizeInput(invoiceData.customerEmail)
     invoiceData.customerPhone = sanitizeInput(invoiceData.customerPhone)
 
+    const wsTax = await getWorkspaceTaxInfo()
+    const vatCalc = computeVatBreakdown(invoiceData.totalPrice, wsTax.vat_enabled, wsTax.vat_rate, 'inclusive')
+    invoiceData.sellerName = wsTax.business_name
+    invoiceData.sellerNameAr = wsTax.business_name_ar
+    invoiceData.vatNumber = wsTax.vat_number
+    invoiceData.crNumber = wsTax.cr_number
+    invoiceData.nationalAddress = wsTax.national_address
+    invoiceData.subtotalExVat = vatCalc.subtotalExVat
+    invoiceData.vatAmount = vatCalc.vatAmount
+    invoiceData.vatRate = wsTax.vat_rate
+
+    try {
+      const tlvBase64 = generateZatcaTlvBase64({
+        sellerName: wsTax.business_name_ar || wsTax.business_name || 'Lumira',
+        vatNumber: wsTax.vat_number || '300000000000003',
+        timestamp: invoiceData.created_at || new Date().toISOString(),
+        totalWithVat: vatCalc.grandTotal,
+        vatAmount: vatCalc.vatAmount,
+      })
+      invoiceData.qrBuffer = await QRCode.toBuffer(tlvBase64, { width: 140, margin: 1 })
+    } catch {
+      // Non-fatal if QR encoding fails
+    }
+
     const lang = (searchParams.get('lang') || 'en').toLowerCase()
 
     if (lang === 'ar') {
       const pdfBuffer = await generateArabicInvoicePdf(invoiceData)
-      const filename = `lumiere-confirmation-ar-${invoiceData.id.toLowerCase()}.pdf`
+      const filename = `lumira-invoice-ar-${invoiceData.id.toLowerCase()}.pdf`
       return new NextResponse(pdfBuffer as any, {
         headers: {
           'Content-Type': 'application/pdf',
@@ -214,7 +275,7 @@ export async function GET(req: Request) {
     }
 
     const pdfBuffer = generateInvoicePdf(invoiceData)
-    const filename = `lumiere-confirmation-${invoiceData.id.toLowerCase()}.pdf`
+    const filename = `lumira-invoice-en-${invoiceData.id.toLowerCase()}.pdf`
 
     return new NextResponse(pdfBuffer as any, {
       headers: {

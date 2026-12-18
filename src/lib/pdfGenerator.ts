@@ -8,7 +8,7 @@ function getAmiriFontPaths() {
   return { regPath, boldPath }
 }
 
-export function generateArabicInvoicePdf(invoice: {
+export interface InvoicePdfPayload {
   id: string
   customerName: string
   customerEmail: string
@@ -21,7 +21,19 @@ export function generateArabicInvoicePdf(invoice: {
   totalPrice: number
   status: string
   created_at: string
-}): Promise<Buffer> {
+  sellerName?: string
+  sellerNameAr?: string
+  vatNumber?: string | null
+  crNumber?: string | null
+  nationalAddress?: string | null
+  subtotalExVat?: number
+  vatAmount?: number
+  vatRate?: number
+  paymentMethod?: string
+  qrBuffer?: Buffer
+}
+
+export function generateArabicInvoicePdf(invoice: InvoicePdfPayload): Promise<Buffer> {
   return new Promise((resolve, reject) => {
     try {
       const { regPath, boldPath } = getAmiriFontPaths()
@@ -36,7 +48,7 @@ export function generateArabicInvoicePdf(invoice: {
       doc.registerFont('Amiri', regPath)
       doc.registerFont('Amiri-Bold', boldPath)
 
-      const chunks: any[] = []
+      const chunks: Buffer[] = []
       doc.on('data', (chunk) => chunks.push(chunk))
 
       const primaryColor = '#781C2E'
@@ -44,8 +56,18 @@ export function generateArabicInvoicePdf(invoice: {
       const softBgColor = '#F9F6EE'
       const borderColour = '#E5E5E5'
 
+      const sellerTitle = invoice.sellerNameAr || 'لوميرا'
       const isConfirmed = invoice.status?.toLowerCase() === 'confirmed'
-      const statusLabel = isConfirmed ? 'مؤكد ومقبول' : 'قيد الانتظار والمراجعة'
+      const statusLabel = isConfirmed
+        ? 'مؤكد ومدفوع'
+        : invoice.status?.toLowerCase() === 'cancelled'
+        ? 'ملغي / مسترد'
+        : 'قيد الانتظار'
+
+      const vatEnabled = Number(invoice.vatAmount ?? 0) > 0 || Boolean(invoice.vatNumber)
+      const subEx = invoice.subtotalExVat ?? invoice.totalPrice
+      const vatAmt = invoice.vatAmount ?? 0
+      const vatPct = Math.round((invoice.vatRate ?? 0.15) * 100)
 
       // Header Background
       doc.rect(0, 0, 595.28, 120).fill(primaryColor)
@@ -54,61 +76,65 @@ export function generateArabicInvoicePdf(invoice: {
       doc.fillColor('#FFFFFF')
          .font('Amiri-Bold')
          .fontSize(22)
-         .text(formatArabicForPdf('استوديوهات لوميير'), 50, 35, { align: 'right' })
+         .text(formatArabicForPdf(sellerTitle), 50, 32, { align: 'right' })
 
       doc.fillColor('#FFFFFF')
          .font('Amiri')
          .fontSize(10)
-         .text(formatArabicForPdf('المساحات الإبداعية الفاخرة'), 50, 68, { align: 'right' })
+         .text(formatArabicForPdf('نظام حجز وإدارة الاستوديوهات — لوميرا'), 50, 66, { align: 'right' })
 
       doc.fillColor('#FFFFFF')
          .font('Amiri-Bold')
-         .fontSize(20)
-         .text(formatArabicForPdf('تأكيد الحجز'), 50, 45, { align: 'left' })
+         .fontSize(18)
+         .text(formatArabicForPdf(vatEnabled ? 'فاتورة ضريبية مبسطة' : 'إيصال تأكيد الحجز'), 50, 44, { align: 'left' })
 
       // Invoice Details Column
       doc.fillColor(darkTextColor)
          .font('Amiri-Bold')
          .fontSize(11)
-         .text(formatArabicForPdf('تفاصيل تأكيد الحجز:'), 300, 145, { align: 'right' })
+         .text(formatArabicForPdf('تفاصيل الفاتورة:'), 300, 140, { align: 'right' })
 
       doc.font('Amiri')
          .fontSize(9.5)
-         .text(formatArabicForPdf(`رقم الحجز: ${invoice.id}`), 300, 165, { align: 'right' })
-         .text(formatArabicForPdf(`تاريخ الإصدار: ${new Date(invoice.created_at).toLocaleDateString('ar-SA')}`), 300, 183, { align: 'right' })
-         .text(formatArabicForPdf(`حالة الحجز: ${statusLabel}`), 300, 201, { align: 'right' })
+         .text(formatArabicForPdf(`رقم الفاتورة: ${invoice.id}`), 300, 160, { align: 'right' })
+         .text(formatArabicForPdf(`تاريخ الإصدار: ${new Date(invoice.created_at).toLocaleDateString('ar-SA')}`), 300, 178, { align: 'right' })
+         .text(formatArabicForPdf(`حالة الحجز: ${statusLabel}`), 300, 196, { align: 'right' })
+
+      if (invoice.vatNumber) {
+        doc.text(formatArabicForPdf(`الرقم الضريبي: ${invoice.vatNumber}`), 300, 214, { align: 'right' })
+      }
 
       // Customer Details Column
       doc.font('Amiri-Bold')
          .fontSize(11)
-         .text(formatArabicForPdf('معلومات العميل:'), 50, 145, { align: 'right' })
+         .text(formatArabicForPdf('معلومات العميل:'), 50, 140, { align: 'right' })
 
       doc.font('Amiri')
          .fontSize(9.5)
-         .text(formatArabicForPdf(`اسم العميل: ${invoice.customerName || 'عميل كريم'}`), 50, 165, { align: 'right' })
-         .text(formatArabicForPdf(`البريد: ${invoice.customerEmail || '-'}`), 50, 183, { align: 'right' })
-         .text(formatArabicForPdf(`الجوال: ${invoice.customerPhone || '-'}`), 50, 201, { align: 'right' })
+         .text(formatArabicForPdf(`اسم العميل: ${invoice.customerName || 'عميل كريم'}`), 50, 160, { align: 'right' })
+         .text(formatArabicForPdf(`البريد: ${invoice.customerEmail || '-'}`), 50, 178, { align: 'right' })
+         .text(formatArabicForPdf(`الجوال: ${invoice.customerPhone || '-'}`), 50, 196, { align: 'right' })
 
       // Divider Line
       doc.strokeColor(borderColour)
          .lineWidth(1)
-         .moveTo(50, 230)
-         .lineTo(545, 230)
+         .moveTo(50, 240)
+         .lineTo(545, 240)
          .stroke()
 
       // Booking Schedule Box
       doc.fillColor(primaryColor)
          .font('Amiri-Bold')
          .fontSize(12)
-         .text(formatArabicForPdf('تفاصيل جدول الحجز'), 50, 245, { align: 'right' })
+         .text(formatArabicForPdf('تفاصيل جدول الحجز'), 50, 252, { align: 'right' })
 
       doc.fillColor(darkTextColor)
          .font('Amiri')
          .fontSize(9.5)
-         .text(formatArabicForPdf(`التاريخ: ${invoice.bookingDate}${invoice.endDate ? ' إلى ' + invoice.endDate : ''}${invoice.timeDetails ? ' | الوقت: ' + invoice.timeDetails : ''}`), 50, 265, { align: 'right' })
+         .text(formatArabicForPdf(`التاريخ: ${invoice.bookingDate}${invoice.endDate ? ' إلى ' + invoice.endDate : ''}${invoice.timeDetails ? ' | الوقت: ' + invoice.timeDetails : ''}`), 50, 272, { align: 'right' })
 
       // Table Header Box
-      const tableTop = 300
+      const tableTop = 305
       doc.rect(50, tableTop, 495, 24).fill(primaryColor)
 
       doc.fillColor('#FFFFFF')
@@ -142,17 +168,33 @@ export function generateArabicInvoicePdf(invoice: {
         currentY += 24
       })
 
-      // Total Box
-      const totalY = currentY + 20
-      doc.rect(50, totalY - 5, 240, 30).fill(softBgColor)
+      // Totals + ZATCA QR Box
+      const totalY = currentY + 22
+      if (vatEnabled) {
+        doc.rect(50, totalY - 5, 260, 74).fill(softBgColor)
+        doc.fillColor(darkTextColor).font('Amiri').fontSize(9.5)
+           .text(formatArabicForPdf(`المجموع قبل الضريبة: ${subEx.toFixed(2)} ر.س`), 60, totalY + 4, { align: 'right', width: 240 })
+           .text(formatArabicForPdf(`ضريبة القيمة المضافة (${vatPct}%): ${vatAmt.toFixed(2)} ر.س`), 60, totalY + 22, { align: 'right', width: 240 })
+        doc.fillColor(primaryColor).font('Amiri-Bold').fontSize(11)
+           .text(formatArabicForPdf(`الإجمالي شامل الضريبة: ${invoice.totalPrice} ر.س`), 60, totalY + 44, { align: 'right', width: 240 })
+      } else {
+        doc.rect(50, totalY - 5, 240, 32).fill(softBgColor)
+        doc.fillColor(primaryColor)
+           .font('Amiri-Bold')
+           .fontSize(11)
+           .text(formatArabicForPdf(`المجموع الكلي المدفوع: ${invoice.totalPrice} ر.س`), 60, totalY + 3, { align: 'right', width: 220 })
+      }
 
-      doc.fillColor(primaryColor)
-         .font('Amiri-Bold')
-         .fontSize(11)
-         .text(formatArabicForPdf(`المجموع الكلي المدفوع: ${invoice.totalPrice} ر.س`), 60, totalY + 3, { align: 'right', width: 220 })
+      if (invoice.qrBuffer) {
+        try {
+          doc.image(invoice.qrBuffer, 445, totalY - 5, { width: 95, height: 95 })
+        } catch {
+          // Ignore malformed QR image buffer
+        }
+      }
 
       // Footer
-      const footerTop = 730
+      const footerTop = 735
       doc.strokeColor(borderColour)
          .lineWidth(0.5)
          .moveTo(50, footerTop)
@@ -162,7 +204,7 @@ export function generateArabicInvoicePdf(invoice: {
       doc.fillColor(primaryColor)
          .font('Amiri-Bold')
          .fontSize(10.5)
-         .text(formatArabicForPdf('شكراً لاختياركم استوديوهات لوميير!'), 50, footerTop + 20, { align: 'center', width: 495 })
+         .text(formatArabicForPdf(`شكراً لاختياركم ${sellerTitle} • مدعوم من منصة لوميرا`), 50, footerTop + 20, { align: 'center', width: 495 })
 
       doc.end()
 
@@ -174,20 +216,7 @@ export function generateArabicInvoicePdf(invoice: {
   })
 }
 
-export function generateInvoicePdf(invoice: {
-  id: string
-  customerName: string
-  customerEmail: string
-  customerPhone?: string
-  bookingDate: string
-  endDate?: string
-  timeDetails?: string
-  items: Array<{ desc: string; qty: string; unitPrice: number; total: number }>
-  subtotal: number
-  totalPrice: number
-  status: string
-  created_at: string
-}): Buffer {
+export function generateInvoicePdf(invoice: InvoicePdfPayload): Buffer {
   const sanitize = (str: string, fallback = 'N/A') => {
     if (!str) return fallback
     const clean = str
@@ -199,14 +228,18 @@ export function generateInvoicePdf(invoice: {
     return clean || fallback
   }
 
+  const sellerName = sanitize(invoice.sellerName || 'Lumira', 'Lumira')
+  const vatEnabled = Number(invoice.vatAmount ?? 0) > 0 || Boolean(invoice.vatNumber)
+  const subEx = invoice.subtotalExVat ?? invoice.totalPrice
+  const vatAmt = invoice.vatAmount ?? 0
+  const vatPct = Math.round((invoice.vatRate ?? 0.15) * 100)
+
   const lines: string[] = []
-  
-  // PDF Header
   lines.push('%PDF-1.4')
   lines.push('1 0 obj')
   lines.push('<< /Type /Catalog /Pages 2 0 R >>')
   lines.push('endobj')
-  
+
   lines.push('2 0 obj')
   lines.push('<< /Type /Pages /Kids [3 0 R] /Count 1 >>')
   lines.push('endobj')
@@ -215,53 +248,46 @@ export function generateInvoicePdf(invoice: {
   lines.push('<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 4 0 R /F2 5 0 R >> >> /Contents 6 0 R >>')
   lines.push('endobj')
 
-  // Font 1: Helvetica (Regular)
   lines.push('4 0 obj')
   lines.push('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>')
   lines.push('endobj')
 
-  // Font 2: Helvetica-Bold
   lines.push('5 0 obj')
   lines.push('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >>')
   lines.push('endobj')
 
-  // Page Content Stream
   const stream: string[] = []
-  
-  // Header background rectangle (Burgundy: 0.47, 0.11, 0.18)
   stream.push('0.47 0.11 0.18 rg')
   stream.push('0 722 595 120 re f')
 
-  // Header Title Text (White)
   stream.push('1 1 1 rg')
   stream.push('BT')
   stream.push('/F2 22 Tf')
   stream.push('50 780 Td')
-  stream.push('(LUMIERE STUDIOS) Tj')
+  stream.push(`(${sellerName.toUpperCase()}) Tj`)
   stream.push('ET')
 
   stream.push('BT')
   stream.push('/F1 9 Tf')
   stream.push('50 762 Td')
-  stream.push('(PREMIUM CREATIVE SPACES) Tj')
+  stream.push('(STUDIO MANAGEMENT & BOOKING PLATFORM) Tj')
   stream.push('ET')
 
   stream.push('BT')
-  stream.push('/F2 18 Tf')
-  stream.push('360 780 Td')
-  stream.push('(BOOKING CONFIRMATION) Tj')
+  stream.push('/F2 17 Tf')
+  stream.push('350 780 Td')
+  stream.push(`(${vatEnabled ? 'SIMPLIFIED TAX INVOICE' : 'BOOKING RECEIPT'}) Tj`)
   stream.push('ET')
 
-  // Dark text color for body
   stream.push('0.1 0.1 0.1 rg')
-
-  // Invoice Details Column 1
-  stream.push('BT /F2 10 Tf 50 670 Td (Booking Details:) Tj ET')
-  stream.push(`BT /F1 9 Tf 50 652 Td (Booking ID: ${sanitize(invoice.id)}) Tj ET`)
+  stream.push('BT /F2 10 Tf 50 670 Td (Invoice Details:) Tj ET')
+  stream.push(`BT /F1 9 Tf 50 652 Td (Invoice ID: ${sanitize(invoice.id)}) Tj ET`)
   stream.push(`BT /F1 9 Tf 50 636 Td (Issue Date: ${sanitize(new Date(invoice.created_at).toLocaleDateString())}) Tj ET`)
   stream.push(`BT /F1 9 Tf 50 620 Td (Status: ${sanitize(invoice.status)}) Tj ET`)
+  if (invoice.vatNumber) {
+    stream.push(`BT /F1 9 Tf 50 604 Td (VAT Reg No: ${sanitize(invoice.vatNumber)}) Tj ET`)
+  }
 
-  // Billed To Column 2
   stream.push('BT /F2 10 Tf 320 670 Td (Billed To:) Tj ET')
   stream.push(`BT /F1 9 Tf 320 652 Td (Name: ${sanitize(invoice.customerName, 'Valued Client')}) Tj ET`)
   stream.push(`BT /F1 9 Tf 320 636 Td (Email: ${sanitize(invoice.customerEmail)}) Tj ET`)
@@ -269,66 +295,63 @@ export function generateInvoicePdf(invoice: {
     stream.push(`BT /F1 9 Tf 320 620 Td (Phone: ${sanitize(invoice.customerPhone)}) Tj ET`)
   }
 
-  // Divider Line
   stream.push('0.8 0.8 0.8 RG 1 w')
-  stream.push('50 595 m 545 595 l S')
+  stream.push('50 588 m 545 588 l S')
 
-  // Schedule
   stream.push('0.47 0.11 0.18 rg')
-  stream.push('BT /F2 12 Tf 50 570 Td (Booking Schedule) Tj ET')
+  stream.push('BT /F2 12 Tf 50 565 Td (Booking Schedule) Tj ET')
 
   stream.push('0.1 0.1 0.1 rg')
   const dateStr = `Date(s): ${sanitize(invoice.bookingDate)}${invoice.endDate ? ' to ' + sanitize(invoice.endDate) : ''}`
-  stream.push(`BT /F1 9 Tf 50 550 Td (${dateStr}) Tj ET`)
+  stream.push(`BT /F1 9 Tf 50 545 Td (${dateStr}) Tj ET`)
   if (invoice.timeDetails) {
-    stream.push(`BT /F1 9 Tf 50 535 Td (Time Slot: ${sanitize(invoice.timeDetails)}) Tj ET`)
+    stream.push(`BT /F1 9 Tf 50 530 Td (Time Slot: ${sanitize(invoice.timeDetails)}) Tj ET`)
   }
 
-  // Table Header Box
   stream.push('0.47 0.11 0.18 rg')
-  stream.push('50 490 495 24 re f')
+  stream.push('50 485 495 24 re f')
 
-  // Table Header Text
   stream.push('1 1 1 rg')
-  stream.push('BT /F2 9 Tf 60 498 Td (Description) Tj ET')
-  stream.push('BT /F2 9 Tf 300 498 Td (Qty/Duration) Tj ET')
-  stream.push('BT /F2 9 Tf 400 498 Td (Unit Price) Tj ET')
-  stream.push('BT /F2 9 Tf 480 498 Td (Total) Tj ET')
+  stream.push('BT /F2 9 Tf 60 493 Td (Description) Tj ET')
+  stream.push('BT /F2 9 Tf 300 493 Td (Qty/Duration) Tj ET')
+  stream.push('BT /F2 9 Tf 400 493 Td (Unit Price) Tj ET')
+  stream.push('BT /F2 9 Tf 480 493 Td (Total) Tj ET')
 
-  // Table Items
-  let y = 466
+  let y = 461
   invoice.items.forEach((item) => {
     stream.push('0.1 0.1 0.1 rg')
     stream.push(`BT /F1 9 Tf 60 ${y} Td (${sanitize(item.desc)}) Tj ET`)
     stream.push(`BT /F1 9 Tf 300 ${y} Td (${sanitize(item.qty)}) Tj ET`)
     stream.push(`BT /F1 9 Tf 400 ${y} Td (${item.unitPrice} SAR) Tj ET`)
     stream.push(`BT /F1 9 Tf 480 ${y} Td (${item.total} SAR) Tj ET`)
-
     stream.push('0.85 0.85 0.85 RG 0.5 w')
     stream.push(`50 ${y - 6} m 545 ${y - 6} l S`)
     y -= 24
   })
 
-  // Summary Totals
-  const totalY = y - 20
+  const totalY = y - 24
   stream.push('0.96 0.95 0.93 rg')
-  stream.push(`340 ${totalY - 10} 205 30 re f`)
+  stream.push(`320 ${totalY - 36} 225 60 re f`)
 
+  stream.push('0.1 0.1 0.1 rg')
+  stream.push(`BT /F1 9 Tf 330 ${totalY + 8} Td (Subtotal Excl. VAT:) Tj ET`)
+  stream.push(`BT /F1 9 Tf 470 ${totalY + 8} Td (${subEx.toFixed(2)} SAR) Tj ET`)
+  stream.push(`BT /F1 9 Tf 330 ${totalY - 8} Td (VAT (${vatPct}%):) Tj ET`)
+  stream.push(`BT /F1 9 Tf 470 ${totalY - 8} Td (${vatAmt.toFixed(2)} SAR) Tj ET`)
   stream.push('0.47 0.11 0.18 rg')
-  stream.push(`BT /F2 11 Tf 350 ${totalY} Td (TOTAL PAID:) Tj ET`)
-  stream.push(`BT /F2 11 Tf 470 ${totalY} Td (${invoice.totalPrice} SAR) Tj ET`)
+  stream.push(`BT /F2 10.5 Tf 330 ${totalY - 26} Td (TOTAL INCL. VAT:) Tj ET`)
+  stream.push(`BT /F2 10.5 Tf 470 ${totalY - 26} Td (${invoice.totalPrice} SAR) Tj ET`)
 
-  // Footer
   stream.push('0.8 0.8 0.8 RG 0.5 w')
   stream.push('50 80 m 545 80 l S')
 
   stream.push('0.5 0.5 0.5 rg')
-  stream.push('BT /F1 8 Tf 120 60 Td (Payments are processed securely online by Lumiere Studios.) Tj ET')
+  stream.push('BT /F1 8 Tf 135 60 Td (Processed securely via Stream Pay on Lumira.) Tj ET')
   stream.push('0.47 0.11 0.18 rg')
-  stream.push('BT /F2 10 Tf 165 40 Td (Thank you for choosing Lumiere Studios!) Tj ET')
+  stream.push(`BT /F2 10 Tf 165 40 Td (Thank you for booking with ${sellerName}!) Tj ET`)
 
   const contentStream = stream.join('\n')
-  
+
   lines.push('6 0 obj')
   lines.push(`<< /Length ${Buffer.byteLength(contentStream)} >>`)
   lines.push('stream')
@@ -338,7 +361,7 @@ export function generateInvoicePdf(invoice: {
 
   const body = lines.join('\n') + '\n'
   const xrefPositions: number[] = [0]
-  
+
   const lineArray = body.split('\n')
   let offset = 0
   for (let i = 0; i < lineArray.length - 1; i++) {

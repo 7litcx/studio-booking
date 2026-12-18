@@ -23,12 +23,14 @@ import {
 import { supabase, isSupabaseConfigured } from '../../../lib/supabaseClient'
 import { SarSymbol } from '../../../components/SarSymbol'
 import { useAuth } from '../../../lib/AuthContext'
-
-const FALLBACK_EQUIPMENT_OPTIONS = [
-  { id: 'e80a0a01-0000-0000-0000-000000000101', name: 'RED V-Raptor 8K VV', nameAr: 'كاميرا RED V-Raptor 8K VV', category: 'Cameras & Lenses', categoryAr: 'الكاميرات والعدسات', desc: 'Cinema camera', descAr: 'كاميرا سينمائية', price: 150, image: '', status: 'Available' },
-  { id: 'e80a0a02-0000-0000-0000-000000000102', name: 'Aputure LS 600d Pro', nameAr: 'إضاءة Aputure LS 600d Pro', category: 'Lighting & Grip', categoryAr: 'الإضاءة والمعدات المساندة', desc: 'Light', descAr: 'إضاءة', price: 80, image: '', status: 'Available' },
-  { id: 'e80a0a03-0000-0000-0000-000000000103', name: 'Shure SM7B Vocal Mic', nameAr: 'ميكروفون Shure SM7B Vocal Mic', category: 'Audio & Sound', categoryAr: 'الصوت والتسجيل', desc: 'Mic', descAr: 'ميكروفون', price: 25, image: '', status: 'Available' }
-]
+import PaymentMethodSelector from '../../../components/PaymentMethodSelector'
+import {
+  DEFAULT_WORKSPACE_SETTINGS,
+  fetchWorkspaceSettings,
+  computeVatBreakdown,
+  type PaymentMethod,
+  type WorkspaceSettings,
+} from '../../../lib/workspaceSettings'
 
 const MONTH_NAMES = {
   en: ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'],
@@ -40,11 +42,13 @@ const WEEKDAY_NAMES = {
   ar: ['أح', 'اث', 'ثل', 'أر', 'خم', 'جم', 'سب']
 }
 
-const getTimeSlots = (lang: string) => {
+const getTimeSlots = (lang: string, openTime = '09:00', closeTime = '22:00') => {
+  const openH = Math.max(0, Math.min(23, parseInt(openTime.split(':')[0] || '9', 10)))
+  const closeH = Math.max(openH + 1, Math.min(23, parseInt(closeTime.split(':')[0] || '22', 10)))
   const slots = []
-  for (let hour = 9; hour <= 22; hour++) {
+  for (let hour = openH; hour <= closeH; hour++) {
     for (const min of [0, 30]) {
-      if (hour === 22 && min === 30) continue
+      if (hour === closeH && min === 30) continue
       const time24 = `${String(hour).padStart(2, '0')}:${String(min).padStart(2, '0')}`
       const isPM = hour >= 12
       const displayHour = hour > 12 ? hour - 12 : hour === 0 ? 12 : hour
@@ -113,7 +117,12 @@ export default function Booking() {
               amenitiesAr: data.amenities_ar || [],
               equipment: data.equipment || [],
               equipmentAr: data.equipment_ar || [],
-              maintenance_periods: Array.isArray(data.maintenance_periods) ? data.maintenance_periods : []
+              maintenance_periods: Array.isArray(data.maintenance_periods) ? data.maintenance_periods : [],
+              openTime: data.open_time || '09:00',
+              closeTime: data.close_time || '22:00',
+              closedWeekdays: Array.isArray(data.closed_weekdays) ? data.closed_weekdays : [],
+              halfDayPrice: data.half_day_price ?? null,
+              fullDayPrice: data.full_day_price ?? null,
             })
             return
           }
@@ -133,10 +142,16 @@ export default function Booking() {
   const [duration, setDuration] = useState('1')
   const [guestCount, setGuestCount] = useState(1)
   const [selectedEquipment, setSelectedEquipment] = useState<string[]>([])
-  const [equipmentOptions, setEquipmentOptions] = useState<any[]>(FALLBACK_EQUIPMENT_OPTIONS)
+  const [equipmentOptions, setEquipmentOptions] = useState<any[]>([])
   const [existingBookings, setExistingBookings] = useState<PublicStudioAvailabilitySlot[]>([])
   const [maintenancePeriods, setMaintenancePeriods] = useState<MaintenancePeriod[]>([])
   const [isSubmitting, setIsSubmitting] = useState(false)
+  const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('mada')
+  const [workspace, setWorkspace] = useState<WorkspaceSettings>(DEFAULT_WORKSPACE_SETTINGS)
+
+  useEffect(() => {
+    fetchWorkspaceSettings().then(setWorkspace)
+  }, [])
 
   // Load existing studio bookings and maintenance periods via public availability API
   useEffect(() => {
@@ -236,7 +251,16 @@ export default function Booking() {
     const periods = maintenancePeriods.length > 0
       ? maintenancePeriods
       : (currentStudio?.maintenance_periods || [])
-    return periods.some(m => dateStr >= m.start_date && dateStr <= m.end_date)
+    if (periods.some(m => dateStr >= m.start_date && dateStr <= m.end_date)) {
+      return true
+    }
+    if (currentStudio?.closedWeekdays && currentStudio.closedWeekdays.length > 0) {
+      const weekday = new Date(`${dateStr}T00:00:00Z`).getUTCDay()
+      if (currentStudio.closedWeekdays.includes(weekday)) {
+        return true
+      }
+    }
+    return false
   }
 
   const toggleEquipment = (eqId: string) => {
@@ -274,11 +298,17 @@ export default function Booking() {
   const calculateSubtotal = () => {
     const baseRate = currentStudio ? currentStudio.price : 150
     const hours = parseFloat(duration) || 1
+    let studioRental = baseRate * hours
+    if (hours === 4 && currentStudio?.halfDayPrice) {
+      studioRental = Number(currentStudio.halfDayPrice)
+    } else if (hours === 8 && currentStudio?.fullDayPrice) {
+      studioRental = Number(currentStudio.fullDayPrice)
+    }
     const equipmentCost = selectedEquipment.reduce((acc, eqId) => {
       const eq = equipmentOptions.find(o => o.id === eqId)
       return acc + (eq ? eq.price : 0)
     }, 0)
-    return Math.round((baseRate * hours) + equipmentCost)
+    return Math.round(studioRental + equipmentCost)
   }
 
   const calculateTotal = () => {
@@ -344,13 +374,23 @@ export default function Booking() {
       return
     }
 
-    const total = calculateTotal()
+    const baseTotal = calculateTotal()
+    const vatRes = computeVatBreakdown(
+      baseTotal,
+      workspace.vat_enabled,
+      workspace.vat_rate ?? 0.15,
+      workspace.vat_mode ?? 'inclusive'
+    )
+    const total = Math.round(vatRes.grandTotal)
     const slots = generateTimeSlots(time, duration)
     const startTimeVal = time || '09:00'
     const [h, m] = startTimeVal.split(':').map(Number)
     const totalMin = h * 60 + m + Math.round((parseFloat(duration) || 1) * 60)
-    if (totalMin > 23 * 60) {
-      toast.error(language === 'ar' ? 'يجب أن ينتهي الحجز قبل الساعة 11:00 مساءً.' : 'Bookings must end by 11:00 PM.')
+    const closeTimeStr = currentStudio?.closeTime || '23:00'
+    const [closeH, closeM] = closeTimeStr.split(':').map(Number)
+    const closeMin = closeH * 60 + closeM
+    if (totalMin > closeMin) {
+      toast.error(language === 'ar' ? `يجب أن ينتهي الحجز قبل ${closeTimeStr}.` : `Bookings must end by ${closeTimeStr}.`)
       return
     }
     const endH = Math.floor(totalMin / 60)
@@ -373,6 +413,7 @@ export default function Booking() {
         customer_name: phone ? `${name} | ${phone}` : name,
         customer_email: email,
         total_price: total,
+        payment_method: paymentMethod,
         status: 'Pending'
       })
       if (!result.success) {
@@ -505,6 +546,25 @@ export default function Booking() {
                       <span className="font-semibold text-primary font-cinematic text-sm">{date}</span>
                     </div>
                   )}
+
+                  {/* Availability Legend */}
+                  <div className="pt-3 border-t border-border/40 flex flex-wrap items-center gap-4 text-[11px] text-muted-foreground">
+                    <span className="flex items-center gap-1.5">
+                      <span className="w-2.5 h-2.5 rounded-full bg-green-500/80" />
+                      {language === 'ar' ? 'متاح للحجز' : 'Available'}
+                    </span>
+                    <span className="flex items-center gap-1.5">
+                      <span className="w-2.5 h-2.5 rounded-full bg-rose-500/50" />
+                      {language === 'ar' ? 'مغلق / صيانة / ماضي' : 'Closed / Past'}
+                    </span>
+                  </div>
+                  {daysArray.filter((d): d is string => d !== null && !isPast(d) && !isDateInMaintenance(d)).length === 0 && (
+                    <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/20 text-amber-500 text-xs font-medium">
+                      {language === 'ar'
+                        ? 'لا توجد أيام متاحة في هذا الشهر، يمكنك استعراض الشهر التالي.'
+                        : 'No available dates in this month. Try navigating to the next month.'}
+                    </div>
+                  )}
                 </div>
 
                 {/* Time & Duration Setup */}
@@ -523,21 +583,23 @@ export default function Booking() {
                         <option value="" disabled className="bg-background text-muted-foreground">
                           {language === 'ar' ? 'اختر وقت البدء' : 'Select start time'}
                         </option>
-                        {getTimeSlots(language).map((slot) => {
-                          const [slotHour, slotMinute] = slot.value.split(':').map(Number)
-                          const exceedsClosing = slotHour * 60 + slotMinute + (parseFloat(duration) || 1) * 60 > 23 * 60
-                          const isBooked = exceedsClosing || isTimeSlotBooked(slot.value, duration)
-                          return (
+                        {getTimeSlots(language, currentStudio?.openTime, currentStudio?.closeTime)
+                          .filter((slot) => {
+                            const [slotHour, slotMinute] = slot.value.split(':').map(Number)
+                            const closeTimeStr = currentStudio?.closeTime || '23:00'
+                            const [closeH, closeM] = closeTimeStr.split(':').map(Number)
+                            const exceedsClosing = slotHour * 60 + slotMinute + (parseFloat(duration) || 1) * 60 > closeH * 60 + closeM
+                            return !exceedsClosing && !isTimeSlotBooked(slot.value, duration)
+                          })
+                          .map((slot) => (
                             <option
                               key={slot.value}
                               value={slot.value}
-                              disabled={isBooked}
-                              className={`bg-background ${isBooked ? 'text-rose-400 opacity-50 font-semibold' : 'text-foreground'}`}
+                              className="bg-background text-foreground"
                             >
-                              {slot.label} {isBooked ? (language === 'ar' ? ' (محجوز 🔴)' : ' (Booked 🔴)') : ''}
+                              {slot.label}
                             </option>
-                          )
-                        })}
+                          ))}
                       </select>
                       <div className="absolute inset-y-0 right-4 flex items-center pointer-events-none text-muted-foreground">
                         <ChevronRight className="w-4 h-4 rotate-90" />
@@ -848,6 +910,13 @@ export default function Booking() {
                       required
                     />
                   </div>
+                  <PaymentMethodSelector
+                    value={paymentMethod}
+                    onChange={setPaymentMethod}
+                    amountBeforeVatOrInclusive={calculateTotal()}
+                    workspace={workspace}
+                    language={language}
+                  />
                   <div className="pt-4 flex gap-4">
                     <Button type="button" variant="ghost" onClick={() => setStep(2)} className="flex-1 h-12 rounded-full border border-border text-foreground">
                       {t('book.back')}

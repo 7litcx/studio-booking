@@ -67,11 +67,11 @@ const translations = {
     // Why Choose Us
     'why.title1': 'Elevate Your',
     'why.title2': 'Production',
-    'why.desc': 'We provide more than just space. Lumière offers an ecosystem of premium studios equipped with state-of-the-art technology, designed to bring your most ambitious visions to life.',
-    'why.statBookings': 'Bookings Completed',
-    'why.statStudios': 'Premium Studios',
+    'why.desc': 'Lumira provides studios with a complete management & booking platform: instant reservations, equipment tracking, Stream Pay checkout, and ZATCA tax invoices.',
+    'why.statBookings': 'Registered Studios',
+    'why.statStudios': 'Active Spaces',
     'why.statRating': 'Average Rating',
-    'why.statSatisfaction': 'Customer Satisfaction',
+    'why.statSatisfaction': 'Verified Partners',
 
     // Categories
     'cat.browseTitle': 'Browse by Category',
@@ -238,19 +238,7 @@ const translations = {
     // Testimonials
     'test.badge': 'Client Success',
     'test.title': 'Client Voices',
-    'test.desc': "Don't just take our word for it. Hear from the creators who trust us.",
-    'test.item1Quote': 'Lumière completely transformed our production workflow. The attention to detail in their spaces is unmatched. It feels less like renting a studio and more like stepping into a cinematic masterpiece.',
-    'test.item1Name': 'Elena Rodriguez',
-    'test.item1Role': 'Creative Director, Vogue',
-    'test.item2Quote': 'The lighting rigs and acoustic treatments in Stage A are phenomenal. We shot our entire commercial campaign here without a single technical hiccup. True professionals.',
-    'test.item2Name': 'Marcus Chen',
-    'test.item2Role': 'Cinematographer',
-    'test.item3Quote': 'As a podcaster, the Echo Suite is a dream. The aesthetic is beautiful, and the sound quality is pristine. My guests always comment on how premium the experience feels.',
-    'test.item3Name': 'Sarah Jenkins',
-    'test.item3Role': 'Host, The Daily Tech',
-    'test.item4Quote': 'Finding a reliable, high-end cyclorama wall in the city is tough. Lumière exceeded our expectations with their facilities, equipment rental, and impeccable service.',
-    'test.item4Name': 'David Wright',
-    'test.item4Role': 'Fashion Photographer',
+    'test.desc': 'Verified reviews shared by real studio clients.',
 
     // Footer
     'footer.slogan': 'Luxury photography, film, and recording spaces crafted for professional creators.',
@@ -268,14 +256,13 @@ const translations = {
 
     // Login & Forms
     'login.title': 'Welcome back',
-    'login.desc': 'Sign in to access your bookings and smart gate pins.',
+    'login.desc': 'Sign in to manage your studio bookings and invoices.',
     'login.email': 'Email Address',
     'login.password': 'Password',
     'login.signInBtn': 'Sign In',
     'login.forgot': 'Forgot password?',
     'login.noAccount': "Don't have an account?",
     'login.signUp': 'Sign up now',
-    'login.tipAdmin': 'Tip: Log in with admin@lumiere.com to see the Admin interface.',
     'login.errorFill': 'Please fill in all fields.',
     'login.successAdmin': 'Welcome back, administrator.',
     'login.successUser': 'Logged in successfully.',
@@ -529,22 +516,23 @@ const translations = {
     'hero.desc': 'احجز استوديوهات فاخرة للتصوير الفوتوغرافي والسينمائي والتسجيل الصوتي مجهزة بأحدث التقنيات. مصممة خصيصاً للمبدعين المحترفين.',
     'hero.primaryBtn': 'استكشف الاستوديوهات',
     'hero.secondaryBtn': 'تعرف علينا',
+    'hero.scroll': 'مرر للاستكشاف',
 
     // Why Choose Us
     'why.title1': 'ارتقِ بمستوى',
     'why.title2': 'إنتاجك الفني',
-    'why.desc': 'نحن نقدم لك ما هو أكثر بكثير من مجرد مساحة تصوير. توفر لوميير منظومة متكاملة من الاستوديوهات الفاخرة المجهزة بأحدث التقنيات العالمية، والمصممة خصيصاً لتجسيد رؤيتك الإبداعية الأكثر طموحاً على أرض الواقع.',
-    'why.statBookings': 'حجوزات مكتملة',
-    'why.statStudios': 'استوديوهات فاخرة',
+    'why.desc': 'توفر لوميرا للاستوديوهات منظومة متكاملة لإدارة وتشغيل الحجوزات، المعدات، بوابة الدفع Stream Pay، والفوترة الضريبية بكل احترافية وسلاسة.',
+    'why.statBookings': 'الحجوزات المنجزة',
+    'why.statStudios': 'الاستوديوهات النشطة',
     'why.statRating': 'متوسط التقييم',
-    'why.statSatisfaction': 'نسبة رضا العملاء',
+    'why.statSatisfaction': 'الباقات والخدمات',
 
     // Categories
     'cat.browseTitle': 'تصفح حسب الفئة',
     'cat.browseDesc': 'ابحث عن المساحة المثالية المصممة خصيصاً لتناسب احتياجات إنتاجك الفني.',
     'cat.photography': 'التصوير الفوتوغرافي',
     'cat.photographyDesc': 'التحرير والأزياء',
-    'cat.video': 'الإنتاج السينمائي والـ Video',
+    'cat.video': 'الإنتاج السينمائي والفيديو',
     'cat.videoDesc': 'الإعلانات والأفلام',
     'cat.podcast': 'البودكاست والصوتيات',
     'cat.podcastDesc': 'الصوت والمقابلات',
@@ -689,7 +677,7 @@ const translations = {
     // FAQs
     'faq.badge': 'هل لديك أسئلة؟',
     'faq.title': 'الأسئلة الشائعة',
-    'faq.desc': 'كل ما تحتاج إلى معرفته للتحضير لجلستك الإبداعية في استوديوهات لوميير.',
+    'faq.desc': 'كل ما تحتاج إلى معرفته حول تشغيل استوديوك وحجز المساحات عبر منصة لوميرا.',
     'faq.q1': 'كيف يمكنني تسجيل الدخول والوصول إلى الاستوديو؟',
     'faq.a1': 'بمجرد تأكيد حجزك، ستتلقى رمز دخول رقمي آمن عبر البريد الإلكتروني والرسائل النصية القصيرة قبل ساعتين من موعد جلستك. كما سيكون منسق الاستوديو متواجداً في الموقع لاستقبالك وتسليمك المفاتيح ومساعدتك في البدء.',
     'faq.q2': 'ما هي سياسة الإلغاء وإعادة الجدولة لديكم؟',
@@ -702,21 +690,9 @@ const translations = {
     'faq.a5': 'نعم، نحن نوفر ٣ مواقف مخصصة للسيارات لكل استوديو محجوز في موقفنا الخاص والآمن، بالإضافة إلى توفر مواقف إضافية في الشارع وأرصفة تحميل لتسهيل إنزال المعدات الثقيلة.',
 
     // Testimonials
-    'test.badge': 'نجاح عملائنا',
-    'test.title': 'أصوات عملائنا',
-    'test.desc': 'لا تكتفِ بسماع كلمتنا فقط. استمع إلى قصص وتجارب المبدعين الذين يثقون بنا.',
-    'test.item1Quote': 'لقد غيرت لوميير تماماً من سير عمل الإنتاج لدينا. إن الاهتمام بالتفاصيل في مساحاتهم لا مثيل له. تشعر كأنك لا تستأجر استوديو فحسب، بل تدخل في تحفة سينمائية.',
-    'test.item1Name': 'إيلينا رودريغيز',
-    'test.item1Role': 'المدير الإبداعي، مجلة فوغ (Vogue)',
-    'test.item2Quote': 'معدات الإضاءة والمعالجة الصوتية في استوديو (Stage A) كانت مذهلة بحق. لقد قمنا بتصوير حملتنا الإعلانية بالكامل هنا دون أي عقبة فنية واحدة. محترفون حقيقيون.',
-    'test.item2Name': 'ماركوس تشين',
-    'test.item2Role': 'مدير تصوير سينمائي',
-    'test.item3Quote': 'بصفتي صانعة محتوى بودكاست، فإن جناح Echo Suite هو حلم تحقق. المظهر رائع جداً، وجودة الصوت نقية للغاية. ضيوفي دائماً يعلقون على مدى فخامة التجربة.',
-    'test.item3Name': 'سارة جنكينز',
-    'test.item3Role': 'مقدمة بودكاست، ذا ديلي تيك',
-    'test.item4Quote': 'العثور على جدار سايكلو راما موثوق وراقٍ في المدينة أمر صعب. لقد تجاوزت لوميير كل توقعاتنا بمرافقها المتميزة وتأجير المعدات وخدمتها الممتازة الخالية من العيوب.',
-    'test.item4Name': 'ديفيد رايت',
-    'test.item4Role': 'مصور أزياء محترف',
+    'test.badge': 'تقييمات موثقة',
+    'test.title': 'أصوات العملاء',
+    'test.desc': 'آراء وتجارب حقيقية موثقة من عملاء قاموا بالحجز عبر المنصة.',
 
     // Footer
     'footer.slogan': 'مساحات تصوير فوتوغرافي وسينمائي وتسجيل صوتي فاخرة صممت للمبدعين المحترفين.',
@@ -734,14 +710,13 @@ const translations = {
 
     // Login & Forms
     'login.title': 'مرحباً بعودتك',
-    'login.desc': 'قم بتسجيل الدخول للوصول لحجوزاتك ورموز الدخول الذكي للبوابات.',
+    'login.desc': 'سجّل الدخول للوصول إلى حجوزاتك وفواتيرك وإدارتها بسهولة.',
     'login.email': 'البريد الإلكتروني',
     'login.password': 'كلمة المرور',
     'login.signInBtn': 'تسجيل الدخول',
     'login.forgot': 'هل نسيت كلمة المرور؟',
     'login.noAccount': 'ليس لديك حساب؟',
     'login.signUp': 'سجل الآن مجاناً',
-    'login.tipAdmin': 'نصيحة: قم بتسجيل الدخول باستخدام البريد admin@lumiere.com لعرض لوحة تحكم المسؤول.',
     'login.errorFill': 'يرجى ملء جميع الحقول المطلوبة.',
     'login.successAdmin': 'مرحباً بعودتك، أيها المسؤول.',
     'login.successUser': 'تم تسجيل الدخول بنجاح.',
@@ -948,7 +923,7 @@ const translations = {
 const LanguageContext = createContext<LanguageContextProps | undefined>(undefined)
 
 export const LanguageProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const [language, setLanguageState] = useState<Language>('en')
+  const [language, setLanguageState] = useState<Language>('ar')
   const [mounted, setMounted] = useState(false)
 
   useEffect(() => {
@@ -956,10 +931,7 @@ export const LanguageProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     if (saved === 'ar' || saved === 'en') {
       setLanguageState(saved)
     } else {
-      const browserLang = navigator.language?.slice(0, 2)
-      if (browserLang === 'ar') {
-        setLanguageState('ar')
-      }
+      setLanguageState('ar')
     }
     setMounted(true)
   }, [])
@@ -978,15 +950,15 @@ export const LanguageProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   }
 
   const t = (key: string): string => {
-    const currentLang = mounted ? language : 'en'
+    const currentLang = mounted ? language : 'ar'
     const dict = translations[currentLang] as Record<string, string>
-    return dict[key] || translations['en'][key as keyof typeof translations['en']] || key
+    return dict[key] || translations['ar'][key as keyof typeof translations['ar']] || key
   }
 
-  const isRtl = mounted && language === 'ar'
+  const isRtl = mounted ? language === 'ar' : true
 
   return (
-    <LanguageContext.Provider value={{ language: mounted ? language : 'en', setLanguage, t, isRtl }}>
+    <LanguageContext.Provider value={{ language: mounted ? language : 'ar', setLanguage, t, isRtl }}>
       <div style={{ opacity: mounted ? 1 : 0 }} className="transition-opacity duration-150">
         {children}
       </div>

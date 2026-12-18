@@ -3,7 +3,7 @@ import { motion, AnimatePresence } from 'framer-motion'
 import { Camera, Lightbulb, Mic } from 'lucide-react'
 import Link from 'next/link'
 import { useLanguage } from '../lib/LanguageContext'
-import { DEFAULT_EQUIPMENT, getEquipment, getCachedEquipment, safeSetLocalStorage, EquipmentItem } from '../lib/availability'
+import { getEquipment, getCachedEquipment, safeSetLocalStorage, EquipmentItem } from '../lib/availability'
 import { SarSymbol } from '../components/SarSymbol'
 
 const mapCategory = (cat: string) => {
@@ -18,12 +18,11 @@ const mapCategory = (cat: string) => {
 export default function Equipment() {
   const [selectedCategory, setSelectedCategory] = useState('all')
   const { t, language } = useLanguage()
-  const [equipmentList, setEquipmentList] = useState<EquipmentItem[]>(() => {
-    return DEFAULT_EQUIPMENT.filter(item => item.status === 'Available')
-  })
+  const [equipmentList, setEquipmentList] = useState<EquipmentItem[]>([])
 
   useEffect(() => {
-    setEquipmentList(getCachedEquipment().filter(item => item.status === 'Available'))
+    const cached = getCachedEquipment().filter(item => item.status === 'Available')
+    if (cached.length > 0) setEquipmentList(cached)
     async function loadData() {
       try {
         const data = await getEquipment()

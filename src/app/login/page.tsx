@@ -137,7 +137,7 @@ export default function Login() {
   }
 
   return (
-    <div className="min-h-screen bg-background flex flex-col justify-center items-center px-6 relative overflow-hidden" dir={isRtl ? 'rtl' : 'ltr'}>
+    <div className="min-h-screen bg-background flex flex-col justify-center items-center px-6 pt-24 pb-10 relative overflow-hidden" dir={isRtl ? 'rtl' : 'ltr'}>
       {/* Background radial glow */}
       <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[600px] h-[600px] bg-primary-glow/15 rounded-full blur-[120px] pointer-events-none" />
 
@@ -306,10 +306,6 @@ export default function Login() {
               {t('login.googleBtn')}
             </button>
           </div>
-        </div>
-
-        <div className="text-xs text-muted-foreground leading-relaxed">
-          {t('login.tipAdmin')}
         </div>
       </div>
     </div>

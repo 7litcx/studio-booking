@@ -87,19 +87,19 @@ export default function Navbar() {
       animate={{ y: 0, opacity: 1 }}
       transition={{ duration: 0.6, ease: [0.22, 1, 0.36, 1] }}
     >
-      <div className={`pointer-events-auto w-full max-w-5xl rounded-full transition-all duration-300 backdrop-blur-2xl backdrop-saturate-150 flex items-center justify-between px-6 py-2.5 shadow-xl ${
+      <div className={`pointer-events-auto w-full max-w-6xl rounded-full transition-all duration-300 backdrop-blur-2xl backdrop-saturate-150 flex items-center justify-between px-5 py-2.5 shadow-xl ${
         isScrolled 
           ? 'bg-background/40 dark:bg-black/40 shadow-black/20' 
           : 'bg-background/20 dark:bg-black/20 shadow-black/10'
       }`}>
-        {/* Desktop Navigation Links (Centered/Left without Logo) */}
-        <nav className="hidden lg:flex items-center gap-1">
+        {/* Desktop Navigation Links */}
+        <nav className="hidden lg:flex items-center gap-0.5">
           {navItems.map((item) => (
             <Link
               key={item.id}
               href={item.id === 'home' ? '/' : `/#${item.id}`}
               onClick={(e) => handleNavClick(e, item.id)}
-              className="text-xs md:text-sm font-medium text-foreground/80 hover:text-foreground hover:bg-white/10 dark:hover:bg-white/10 transition-all px-4 py-1.5 rounded-full"
+              className="text-xs md:text-sm font-medium text-foreground/80 hover:text-foreground hover:bg-white/10 dark:hover:bg-white/10 transition-all px-3 py-1.5 rounded-full whitespace-nowrap shrink-0"
             >
               {item.name}
             </Link>
@@ -107,10 +107,10 @@ export default function Navbar() {
         </nav>
 
         {/* Right Controls & Action Button */}
-        <div className="hidden md:flex items-center gap-2.5">
+        <div className="hidden md:flex items-center gap-2 shrink-0">
           <button 
             onClick={toggleTheme} 
-            className="p-2 rounded-full bg-white/10 dark:bg-white/5 hover:bg-white/20 transition-all text-foreground cursor-pointer"
+            className="p-2 rounded-full bg-white/10 dark:bg-white/5 hover:bg-white/20 transition-all text-foreground cursor-pointer shrink-0"
             aria-label="Toggle theme"
           >
             {mounted && theme === 'dark' ? <Sun className="w-4 h-4 text-amber-400" /> : <Moon className="w-4 h-4" />}
@@ -118,24 +118,24 @@ export default function Navbar() {
 
           <button 
             onClick={() => setLanguage(language === 'en' ? 'ar' : 'en')}
-            className="p-2 px-3 rounded-full bg-white/10 dark:bg-white/5 hover:bg-white/20 transition-all text-foreground flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider cursor-pointer"
+            className="p-2 px-3 rounded-full bg-white/10 dark:bg-white/5 hover:bg-white/20 transition-all text-foreground flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider cursor-pointer whitespace-nowrap shrink-0"
             aria-label="Toggle language"
           >
-            <Globe className="w-3.5 h-3.5 text-primary" />
+            <Globe className="w-3.5 h-3.5 text-primary shrink-0" />
             <span className="font-cinematic">{t('nav.langToggle')}</span>
           </button>
 
           {user ? (
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2 shrink-0">
               <Link 
                 href={user.role === 'admin' ? '/admin' : '/dashboard'} 
-                className="text-xs font-semibold hover:text-primary transition-colors px-3 py-1.5 rounded-full bg-white/10 dark:bg-white/5 text-foreground font-cinematic"
+                className="text-xs font-semibold hover:text-primary transition-colors px-3 py-1.5 rounded-full bg-white/10 dark:bg-white/5 text-foreground font-cinematic whitespace-nowrap"
               >
                 {user.role === 'admin' ? t('login.adminPanel') : t('login.dashboard')}
               </Link>
               <button 
                 onClick={logout} 
-                className="text-xs font-medium text-red-500 hover:text-red-600 transition-colors px-2 cursor-pointer font-cinematic"
+                className="text-xs font-medium text-red-500 hover:text-red-600 transition-colors px-2 cursor-pointer font-cinematic whitespace-nowrap"
               >
                 {t('login.signOut')}
               </button>
@@ -143,14 +143,14 @@ export default function Navbar() {
           ) : (
             <Link 
               href="/login" 
-              className="text-xs font-medium hover:text-primary transition-colors px-3.5 py-1.5 rounded-full bg-white/10 dark:bg-white/5 text-foreground"
+              className="text-xs font-medium hover:text-primary transition-colors px-3.5 py-1.5 rounded-full bg-white/10 dark:bg-white/5 text-foreground whitespace-nowrap"
             >
               {t('nav.signIn')}
             </Link>
           )}
 
-          <Link href="/#studios">
-            <Button className="bg-primary hover:bg-primary-velvet text-white font-medium text-xs rounded-full px-5 py-1.5 shadow-md shadow-primary/25 hover:scale-105 transition-all cursor-pointer">
+          <Link href="/#studios" className="shrink-0">
+            <Button className="bg-primary hover:bg-primary-velvet text-white font-medium text-xs rounded-full px-5 py-1.5 shadow-md shadow-primary/25 hover:scale-105 transition-all cursor-pointer whitespace-nowrap">
               {t('nav.bookNow')}
             </Button>
           </Link>

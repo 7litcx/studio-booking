@@ -6,6 +6,14 @@ import { getSecureCookieOptions, serializeSecureCookie } from '../lib/cookies.ts
 import { generateInvoicePdf, generateArabicInvoicePdf } from '../lib/pdfGenerator.ts'
 import { RateLimitMiddleware } from '../backend/middlewares/rateLimit.middleware.ts'
 import { hasIntervalOverlap, hasDateRangeOverlap } from '../lib/dateOverlap.ts'
+import { generateZatcaTlvBase64 } from '../lib/zatcaQr.ts'
+import { computeVatBreakdown, getPlanCapabilities } from '../lib/workspaceSettings.ts'
+import {
+  evaluateCouponStatus,
+  normalizeSaudiPhone,
+  computeMonthlyRevenueSummary,
+  computeActualUtilization,
+} from '../lib/adminAnalytics.ts'
 
 // Pure mathematical & domain helper functions for studio booking logic
 export function checkSlotOverlap(
@@ -450,6 +458,104 @@ describe('Availability & Pricing Domain Logic Unit Tests', () => {
       const blocked = RateLimitMiddleware.checkRateLimit(key, 3, 60_000)
       assert.strictEqual(blocked.allowed, false)
       assert.ok(blocked.error && blocked.error.length > 0)
+    })
+  })
+
+  describe('14. ZATCA TLV QR & Saudi VAT Breakdown', () => {
+    it('encodes valid ZATCA Phase 1 Base64 TLV tags 1 through 5', () => {
+      const b64 = generateZatcaTlvBase64({
+        sellerName: 'لوميرا للاستوديوهات',
+        vatNumber: '310122393500003',
+        timestamp: '2026-12-18T10:00:00Z',
+        totalWithVat: 1150,
+        vatAmount: 150,
+      })
+      const buf = Buffer.from(b64, 'base64')
+      const tags: Record<number, string> = {}
+      let idx = 0
+      while (idx < buf.length) {
+        const tag = buf[idx++]
+        const len = buf[idx++]
+        tags[tag] = buf.subarray(idx, idx + len).toString('utf8')
+        idx += len
+      }
+      assert.strictEqual(tags[1], 'لوميرا للاستوديوهات')
+      assert.strictEqual(tags[2], '310122393500003')
+      assert.strictEqual(tags[3], '2026-12-18T10:00:00Z')
+      assert.strictEqual(tags[4], '1150.00')
+      assert.strictEqual(tags[5], '150.00')
+    })
+
+    it('calculates inclusive, exclusive, and disabled VAT cleanly', () => {
+      const inc = computeVatBreakdown(115, true, 0.15, 'inclusive')
+      assert.strictEqual(inc.subtotalExVat, 100)
+      assert.strictEqual(inc.vatAmount, 15)
+      assert.strictEqual(inc.grandTotal, 115)
+
+      const exc = computeVatBreakdown(100, true, 0.15, 'exclusive')
+      assert.strictEqual(exc.subtotalExVat, 100)
+      assert.strictEqual(exc.vatAmount, 15)
+      assert.strictEqual(exc.grandTotal, 115)
+
+      const off = computeVatBreakdown(100, false, 0.15, 'inclusive')
+      assert.strictEqual(off.subtotalExVat, 100)
+      assert.strictEqual(off.vatAmount, 0)
+      assert.strictEqual(off.grandTotal, 100)
+    })
+
+    it('enforces SaaS tier capabilities accurately', () => {
+      assert.strictEqual(getPlanCapabilities('basic').equipmentRental, false)
+      assert.strictEqual(getPlanCapabilities('pro').equipmentRental, true)
+      assert.strictEqual(getPlanCapabilities('pro').customDomain, true)
+      assert.strictEqual(getPlanCapabilities('enterprise').maxBranches, Number.POSITIVE_INFINITY)
+    })
+  })
+
+  describe('15. Admin Analytics, Saudi Phone Normalization & Coupon Expiry', () => {
+    it('evaluates coupon expiry dates and usage limits accurately', () => {
+      const now = new Date('2026-12-18T12:00:00Z')
+      assert.strictEqual(evaluateCouponStatus({ status: 'Active', expiry: '2027-01-01', limit: 10, usage: 2 }, now), 'Active')
+      assert.strictEqual(evaluateCouponStatus({ status: 'Active', expiry: '2026-12-01', limit: 10, usage: 2 }, now), 'Expired')
+      assert.strictEqual(evaluateCouponStatus({ status: 'Active', expiry: '2027-01-01', limit: 5, usage: 5 }, now), 'Expired')
+      assert.strictEqual(evaluateCouponStatus({ status: 'Active', is_active: false }, now), 'Inactive')
+    })
+
+    it('normalizes Saudi mobile formats consistently', () => {
+      assert.strictEqual(normalizeSaudiPhone('0551234567'), '+966 55 123 4567')
+      assert.strictEqual(normalizeSaudiPhone('966509876543'), '+966 50 987 6543')
+      assert.strictEqual(normalizeSaudiPhone(''), '—')
+    })
+
+    it('aggregates revenue across studio + equipment + service bookings excluding cancelled', () => {
+      const now = new Date('2026-12-18T12:00:00Z')
+      const summary = computeMonthlyRevenueSummary(
+        [
+          { studio_id: '1', booking_date: '2026-12-10', total_price: 300, status: 'Confirmed', customer_name: 'A', customer_email: 'a@b.com' },
+          { studio_id: '1', booking_date: '2026-12-11', total_price: 500, status: 'Cancelled', customer_name: 'B', customer_email: 'b@b.com' },
+        ],
+        [
+          { equipment_ids: ['e1'], equipment_names: ['Cam'], equipment_names_ar: ['Cam'], booking_date: '2026-12-12', total_price: 200, status: 'Confirmed', customer_name: 'A', customer_email: 'a@b.com' },
+        ],
+        [
+          { service_id: 's1', booking_date: '2026-11-15', time_slot: '10:00', total_price: 250, status: 'Completed', customer_name: 'A', customer_email: 'a@b.com' },
+        ],
+        'en',
+        now
+      )
+      const decPoint = summary.points[summary.points.length - 1]
+      const novPoint = summary.points[summary.points.length - 2]
+      assert.strictEqual(decPoint.amount, 500)
+      assert.strictEqual(novPoint.amount, 250)
+      assert.strictEqual(summary.momChangePct, 100)
+    })
+
+    it('computes real utilization percentage cleanly', () => {
+      const pct = computeActualUtilization(
+        [{ studio_id: '1', booking_date: '2026-12-10', time_slots: ['10:00', '11:00', '12:00', '13:00'], total_price: 600, status: 'Confirmed', customer_name: 'A', customer_email: 'a@b.com' }],
+        [{ id: '1', name: 'S1', nameAr: 'S1', category: 'Photography', categoryAr: 'S', desc: '', descAr: '', price: 150, capacity: 10, rating: 5, images: [], amenities: [], amenitiesAr: [], equipment: [], equipmentAr: [] }],
+        new Date('2026-12-18T12:00:00Z')
+      )
+      assert.strictEqual(pct, 1)
     })
   })
 })

@@ -5,16 +5,17 @@ import { motion } from 'framer-motion'
 import { useRouter } from 'next/navigation'
 import { useLanguage } from '../lib/LanguageContext'
 import { Button } from '../components/ui/button'
-import { DEFAULT_SERVICES, getServices, getCachedServices, safeSetLocalStorage, ServiceItem } from '../lib/availability'
+import { getServices, getCachedServices, safeSetLocalStorage, ServiceItem } from '../lib/availability'
 import { SarSymbol } from '../components/SarSymbol'
 
 export default function Services() {
   const { t, language } = useLanguage()
   const router = useRouter()
-  const [allServices, setAllServices] = useState<ServiceItem[]>(DEFAULT_SERVICES)
+  const [allServices, setAllServices] = useState<ServiceItem[]>([])
 
   useEffect(() => {
-    setAllServices(getCachedServices())
+    const cached = getCachedServices()
+    if (cached.length > 0) setAllServices(cached)
     getServices().then(items => {
       setAllServices(items)
       safeSetLocalStorage('cached_services', items)

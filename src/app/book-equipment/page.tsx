@@ -25,6 +25,14 @@ import {
 } from '../../lib/availability'
 import { supabase, isSupabaseConfigured } from '../../lib/supabaseClient'
 import { useAuth } from '../../lib/AuthContext'
+import PaymentMethodSelector from '../../components/PaymentMethodSelector'
+import {
+  DEFAULT_WORKSPACE_SETTINGS,
+  fetchWorkspaceSettings,
+  computeVatBreakdown,
+  type PaymentMethod,
+  type WorkspaceSettings,
+} from '../../lib/workspaceSettings'
 
 const getTimeSlots = (lang: string) => {
   const slots = []
@@ -83,6 +91,12 @@ export default function BookEquipment() {
   const [confirmedBookingId, setConfirmedBookingId] = useState('')
   const [isSubmitting, setIsSubmitting] = useState(false)
   const [existingBookings, setExistingBookings] = useState<PublicEquipmentAvailabilitySlot[]>([])
+  const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('mada')
+  const [workspace, setWorkspace] = useState<WorkspaceSettings>(DEFAULT_WORKSPACE_SETTINGS)
+
+  useEffect(() => {
+    fetchWorkspaceSettings().then(setWorkspace)
+  }, [])
 
   // Load existing equipment bookings via public availability API
   useEffect(() => {
@@ -289,7 +303,14 @@ export default function BookEquipment() {
       return
     }
 
-    const total = calculateTotal()
+    const baseTotal = calculateTotal()
+    const vatRes = computeVatBreakdown(
+      baseTotal,
+      workspace.vat_enabled,
+      workspace.vat_rate ?? 0.15,
+      workspace.vat_mode ?? 'inclusive'
+    )
+    const total = Math.round(vatRes.grandTotal)
     const equipmentIds = cart.map(i => i.id)
     const equipmentNames = cart.map(i => i.name)
     const equipmentNamesAr = cart.map(i => i.nameAr || i.name)
@@ -309,6 +330,7 @@ export default function BookEquipment() {
         customer_name: customerNameVal,
         customer_email: email,
         total_price: total,
+        payment_method: paymentMethod,
         status: 'Pending'
       })
 
@@ -739,6 +761,15 @@ export default function BookEquipment() {
                     </span>
                   </div>
                 </div>
+
+                {/* Payment Method & VAT */}
+                <PaymentMethodSelector
+                  value={paymentMethod}
+                  onChange={setPaymentMethod}
+                  amountBeforeVatOrInclusive={calculateTotal()}
+                  workspace={workspace}
+                  language={language}
+                />
 
                 {/* Action Submit Booking */}
                 <Button

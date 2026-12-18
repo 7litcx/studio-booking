@@ -23,5 +23,11 @@ export interface Studio {
   location?: string
   locationAr?: string
   maintenance_periods?: MaintenancePeriod[]
+  openTime?: string
+  closeTime?: string
+  closedWeekdays?: number[]
+  halfDayPrice?: number | null
+  fullDayPrice?: number | null
+  isActive?: boolean
 }
 

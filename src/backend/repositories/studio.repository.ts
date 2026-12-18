@@ -80,12 +80,12 @@ export class StudioRepository {
       return cached
     }
 
-    let result: Studio[] = DEFAULT_STUDIOS
+    let result: Studio[] = []
 
     if (isSupabaseConfigured && supabase) {
       try {
         const { data, error } = await supabase.from('studios').select('*').order('id', { ascending: true })
-        if (data && !error && data.length > 0) {
+        if (data && !error) {
           result = data.map((item: Record<string, any>) => ({
             id: String(item.id),
             name: item.name,
@@ -104,7 +104,13 @@ export class StudioRepository {
             equipmentAr: item.equipment_ar || [],
             location: item.location || '',
             locationAr: item.location_ar || '',
-            maintenance_periods: item.maintenance_periods || []
+            maintenance_periods: item.maintenance_periods || [],
+            openTime: item.open_time || '09:00',
+            closeTime: item.close_time || '22:00',
+            closedWeekdays: Array.isArray(item.closed_weekdays) ? item.closed_weekdays : [],
+            halfDayPrice: item.half_day_price !== null && item.half_day_price !== undefined ? Number(item.half_day_price) : null,
+            fullDayPrice: item.full_day_price !== null && item.full_day_price !== undefined ? Number(item.full_day_price) : null,
+            isActive: item.is_active !== false,
           }))
         }
       } catch (e) {

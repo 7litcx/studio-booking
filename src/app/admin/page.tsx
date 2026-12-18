@@ -1,8 +1,10 @@
 "use client"
 // Updated Admin Dashboard with Service Time and Availability Management
 
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useCallback, useMemo } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
+import Link from 'next/link'
+import { useTheme } from 'next-themes'
 import { 
   LayoutDashboard, 
   Video, 
@@ -24,13 +26,35 @@ import {
   Download,
   Clock,
   Sparkles,
-  Languages
+  Languages,
+  Settings,
+  Star,
+  Eye,
+  Home,
+  LogOut,
+  Moon,
+  Sun,
+  Globe,
+  AlertTriangle
 } from 'lucide-react'
 import { translateArabicToEnglish } from '../../lib/translate'
 import { useLanguage } from '@/lib/LanguageContext'
-import { useRouter } from 'next/navigation'
+import { useAuth } from '@/lib/AuthContext'
 import { SarSymbol } from '@/components/SarSymbol'
 import * as XLSX from 'xlsx'
+import CouponsTab from './components/CouponsTab'
+import SettingsTab from './components/SettingsTab'
+import ReviewsTab from './components/ReviewsTab'
+import ConfirmActionModal from './components/ConfirmActionModal'
+import BookingDetailsModal, { type BookingDetailRecord } from './components/BookingDetailsModal'
+import ManualBookingModal from './components/ManualBookingModal'
+import {
+  splitCustomerNameAndPhone,
+  resolvePaymentMethodLabel,
+  resolveStudioDisplayName,
+  computeMonthlyRevenueSummary,
+  computeActualUtilization,
+} from '@/lib/adminAnalytics'
 import { 
   getStudioAvailability, 
   setStudioAvailability, 
@@ -38,13 +62,11 @@ import {
   formatDate,
   getStudios,
   saveStudio,
-  deleteStudio,
+  deleteStudioDetailed,
   getBookings,
   getAdminBookings,
   updateAdminBookingStatus,
   getCoupons,
-  saveCoupon,
-  deleteCouponById,
   getEquipment,
   saveEquipmentItem,
   deleteEquipmentItem,
@@ -94,19 +116,44 @@ const generateUUID = (): string => {
 }
 
 export default function Admin() {
-  const { t, language } = useLanguage()
+  const { t, language, setLanguage } = useLanguage()
+  const { user, logout } = useAuth()
+  const { theme, setTheme } = useTheme()
   const [activeTab, setActiveTab] = useState('overview')
+  const [isDataLoading, setIsDataLoading] = useState(true)
   const [searchQuery, setSearchQuery] = useState('')
   const [filterMonth, setFilterMonth] = useState('all')
   const [filterYear, setFilterYear] = useState('all')
+  const [hoveredChartIdx, setHoveredChartIdx] = useState<number | null>(null)
+  const [detailBooking, setDetailBooking] = useState<BookingDetailRecord | null>(null)
+  const [isManualBookingOpen, setIsManualBookingOpen] = useState(false)
+  const [selectedCustomerEmail, setSelectedCustomerEmail] = useState<string | null>(null)
+  const [confirmState, setConfirmState] = useState<{
+    open: boolean
+    title: string
+    description: string
+    confirmLabel: string
+    danger?: boolean
+    loading?: boolean
+    onConfirm: () => Promise<void> | void
+  }>({
+    open: false,
+    title: '',
+    description: '',
+    confirmLabel: '',
+    onConfirm: () => {},
+  })
 
   // Availability Modal states
-  const [selectedStudioForAvailability, setSelectedStudioForAvailability] = useState<{ id: string; name: string } | null>(null)
+  const [selectedStudioForAvailability, setSelectedStudioForAvailability] = useState<{ id: string; name: string; kind: 'studio' | 'service' } | null>(null)
   const [selectedStudioAvailability, setSelectedStudioAvailability] = useState<string[]>([])
+  const [blockedMaintenanceDates, setBlockedMaintenanceDates] = useState<string[]>([])
+  const [isSavingAvailability, setIsSavingAvailability] = useState(false)
   const [currentCalendarDate, setCurrentCalendarDate] = useState(new Date())
 
   // Studios dynamic state loaded from localStorage/Supabase
   const [studios, setStudios] = useState<Studio[]>([])
+  const studiosMap = useMemo(() => new Map(studios.map(s => [String(s.id), s])), [studios])
   
   // Bookings state
   const [bookings, setBookings] = useState<Booking[]>([])
@@ -126,6 +173,10 @@ export default function Admin() {
   const [studioCapacity, setStudioCapacity] = useState(15)
   const [studioLocation, setStudioLocation] = useState('')
   const [studioLocationAr, setStudioLocationAr] = useState('')
+  const [studioOpenTime, setStudioOpenTime] = useState('09:00')
+  const [studioCloseTime, setStudioCloseTime] = useState('22:00')
+  const [studioHalfDayPrice, setStudioHalfDayPrice] = useState('')
+  const [studioFullDayPrice, setStudioFullDayPrice] = useState('')
   const [amenitiesText, setAmenitiesText] = useState('')
   const [amenitiesArText, setAmenitiesArText] = useState('')
   const [equipmentText, setEquipmentText] = useState('')
@@ -219,6 +270,8 @@ export default function Admin() {
   // Payments state
   const [payments, setPayments] = useState<{
     id: string
+    rawId: string
+    kind: 'studio' | 'equipment' | 'service'
     invoice: string
     customer: string
     amount: number
@@ -276,65 +329,74 @@ export default function Admin() {
   ])
   const [newServiceSlotInput, setNewServiceSlotInput] = useState('')
 
-  useEffect(() => {
-    async function loadAllData() {
-      const fetchStudios = async (): Promise<Studio[]> => {
-        if (isSupabaseConfigured && supabase) {
-          try {
-            const { data, error } = await supabase.from('studios').select('*').order('id', { ascending: true })
-            if (data && !error && data.length > 0) {
-              return data.map((s: any) => ({
-                id: String(s.id),
-                name: s.name,
-                nameAr: s.name_ar,
-                category: s.category,
-                categoryAr: s.category_ar,
-                desc: s.desc,
-                descAr: s.desc_ar,
-                price: Number(s.price),
-                capacity: Number(s.capacity),
-                rating: Number(s.rating || 5.0),
-                images: s.images || [],
-                amenities: s.amenities || [],
-                amenitiesAr: s.amenities_ar || [],
-                equipment: s.equipment || [],
-                equipmentAr: s.equipment_ar || [],
-                location: s.location || '',
-                locationAr: s.location_ar || ''
-              }))
-            }
-          } catch (e) {
-            console.error("Error loading studios in admin:", e)
+  const loadAllData = useCallback(async () => {
+    const fetchStudios = async (): Promise<Studio[]> => {
+      if (isSupabaseConfigured && supabase) {
+        try {
+          const { data, error } = await supabase.from('studios').select('*').order('id', { ascending: true })
+          if (data && !error) {
+            return data.map((s: any) => ({
+              id: String(s.id),
+              name: s.name,
+              nameAr: s.name_ar || s.name,
+              category: s.category,
+              categoryAr: s.category_ar || s.category,
+              desc: s.desc || '',
+              descAr: s.desc_ar || s.desc || '',
+              price: Number(s.price),
+              capacity: Number(s.capacity),
+              rating: Number(s.rating || 5.0),
+              images: s.images || [],
+              amenities: s.amenities || [],
+              amenitiesAr: s.amenities_ar || [],
+              equipment: s.equipment || [],
+              equipmentAr: s.equipment_ar || [],
+              location: s.location || '',
+              locationAr: s.location_ar || '',
+              maintenance_periods: s.maintenance_periods || [],
+              openTime: s.open_time || '09:00',
+              closeTime: s.close_time || '22:00',
+              closedWeekdays: Array.isArray(s.closed_weekdays) ? s.closed_weekdays : [],
+              halfDayPrice: s.half_day_price !== null && s.half_day_price !== undefined ? Number(s.half_day_price) : null,
+              fullDayPrice: s.full_day_price !== null && s.full_day_price !== undefined ? Number(s.full_day_price) : null,
+              isActive: s.is_active !== false,
+            }))
           }
+        } catch (e) {
+          console.error("Error loading studios in admin:", e)
         }
-        return await getStudios()
       }
-
-      try {
-        const [adminRes, cList, eqList, sList, stList] = await Promise.all([
-          getAdminBookings(),
-          getCoupons(),
-          getEquipment(),
-          getServices(),
-          fetchStudios()
-        ])
-
-        const bList = adminRes.studio.length > 0 ? adminRes.studio : await getBookings()
-        const eqBList = adminRes.equipment.length > 0 ? adminRes.equipment : await getEquipmentBookings()
-        const sBList = adminRes.service.length > 0 ? adminRes.service : await getServiceBookings()
-
-        setBookings(bList)
-        setCoupons(cList)
-        setEquipment(eqList)
-        setEquipmentBookings(eqBList)
-        setServices(sList)
-        setServiceBookings(sBList)
-        setStudios(stList)
-      } catch (err) {
-        console.error("Error in parallel loadAllData:", err)
-      }
+      return await getStudios()
     }
 
+    try {
+      const [adminRes, cList, eqList, sList, stList] = await Promise.all([
+        getAdminBookings(),
+        getCoupons(),
+        getEquipment(),
+        getServices(),
+        fetchStudios()
+      ])
+
+      const bList = adminRes.studio.length > 0 ? adminRes.studio : await getBookings()
+      const eqBList = adminRes.equipment.length > 0 ? adminRes.equipment : await getEquipmentBookings()
+      const sBList = adminRes.service.length > 0 ? adminRes.service : await getServiceBookings()
+
+      setBookings(bList)
+      setCoupons(cList)
+      setEquipment(eqList)
+      setEquipmentBookings(eqBList)
+      setServices(sList)
+      setServiceBookings(sBList)
+      setStudios(stList)
+    } catch (err) {
+      console.error("Error in parallel loadAllData:", err)
+    } finally {
+      setIsDataLoading(false)
+    }
+  }, [])
+
+  useEffect(() => {
     loadAllData()
 
     // Real-time synchronization across all booking types
@@ -370,30 +432,22 @@ export default function Admin() {
         sb.removeChannel(srvChannel)
       }
     }
-  }, [])
+  }, [loadAllData])
 
-  // Calculate dynamic customers and payments based on bookings
+  // Calculate dynamic customers and payments strictly from real bookings
   useEffect(() => {
-    if (bookings.length === 0) {
-      // Fallback defaults if bookings are empty
-      setCustomers([
-        { id: "CUST-9021", name: "Marcus Chen", email: "marcus@example.com", phone: "+1 555-0199", bookings: 15, joined: "Jan 12, 2026", status: suspendedEmails.includes("marcus@example.com") ? "Suspended" : "Active", isVip: true },
-        { id: "CUST-9022", name: "Elena Rodriguez", email: "elena@example.com", phone: "+1 555-0188", bookings: 8, joined: "Feb 05, 2026", status: suspendedEmails.includes("elena@example.com") ? "Suspended" : "Active", isVip: true },
-        { id: "CUST-9023", name: "Sarah Jenkins", email: "sarah@example.com", phone: "+1 555-0177", bookings: 2, joined: "Mar 18, 2026", status: suspendedEmails.includes("sarah@example.com") ? "Suspended" : "Active", isVip: true },
-        { id: "CUST-9024", name: "Khalid Al-Otaibi", email: "khalid@example.com", phone: "+966 50 123 4567", bookings: 22, joined: "Oct 15, 2025", status: suspendedEmails.includes("khalid@example.com") ? "Suspended" : "Active", isVip: true },
-        { id: "CUST-9025", name: "Layla Mansour", email: "layla@example.com", phone: "+966 55 987 6543", bookings: 5, joined: "Dec 03, 2025", status: suspendedEmails.includes("layla@example.com") ? "Suspended" : "Active", isVip: true }
-      ])
-      setPayments([
-        { id: "TXN-8821", invoice: "INV-2026-089", customer: "Marcus Chen", amount: 2000, date: "June 29, 2026", dateRaw: "2026-06-29", method: "Apple Pay", status: "Paid" },
-        { id: "TXN-8822", invoice: "INV-2026-090", customer: "Elena Rodriguez", amount: 600, date: "July 02, 2026", dateRaw: "2026-07-02", method: "Credit Card", status: "Paid" },
-        { id: "TXN-8823", invoice: "INV-2026-091", customer: "Sarah Jenkins", amount: 170, date: "July 04, 2026", dateRaw: "2026-07-04", method: "PayPal", status: "Pending" },
-        { id: "TXN-8824", invoice: "INV-2026-092", customer: "Khalid Al-Otaibi", amount: 1200, date: "July 06, 2026", dateRaw: "2026-07-06", method: "Apple Pay", status: "Paid" },
-        { id: "TXN-8825", invoice: "INV-2026-093", customer: "Layla Mansour", amount: 350, date: "July 07, 2026", dateRaw: "2026-07-07", method: "Credit Card", status: "Refunded" }
-      ])
+    const allUnified = [
+      ...bookings.map(b => ({ kind: 'studio' as const, row: b })),
+      ...equipmentBookings.map(b => ({ kind: 'equipment' as const, row: b })),
+      ...serviceBookings.map(b => ({ kind: 'service' as const, row: b })),
+    ]
+
+    if (allUnified.length === 0) {
+      setCustomers([])
+      setPayments([])
       return
     }
 
-    // Derive from real bookings
     const customerMap = new Map<string, {
       id: string
       name: string
@@ -402,131 +456,85 @@ export default function Admin() {
       bookings: number
       joined: string
       status: string
-      isVip: boolean
+      isVip?: boolean
     }>()
 
-    // 1. Process studio bookings
-    bookings.forEach(b => {
-      const email = (b.customer_email || 'guest@example.com').toLowerCase()
-      const dateObj = b.created_at ? new Date(b.created_at) : new Date()
-      const dateStr = dateObj.toLocaleDateString(language === 'ar' ? 'ar-EG' : 'en-US', {
+    allUnified.forEach(({ row }) => {
+      const email = (row.customer_email || '').trim().toLowerCase()
+      if (!email) return
+      const dateObj = row.created_at ? new Date(row.created_at) : new Date()
+      const dateStr = dateObj.toLocaleDateString(language === 'ar' ? 'ar-SA' : 'en-US', {
         year: 'numeric',
         month: 'short',
         day: 'numeric'
       })
 
-      let parsedName = b.customer_name || 'Guest User'
-      let parsedPhone = '+966 50 123 4567'
-      if (parsedName.includes(' | ')) {
-        const parts = parsedName.split(' | ')
-        parsedName = parts[0]
-        parsedPhone = parts[1]
-      }
-
+      const { name: parsedName, phone: parsedPhone } = splitCustomerNameAndPhone(row.customer_name, (row as any).customer_phone)
       const existing = customerMap.get(email)
       if (existing) {
         existing.bookings += 1
-        if (parsedPhone !== '+966 50 123 4567') {
-          existing.phone = parsedPhone
-        }
+        if (parsedPhone !== '—') existing.phone = parsedPhone
       } else {
-        const codeNum = Math.floor(1000 + Math.random() * 9000)
+        let hash = 0
+        for (let i = 0; i < email.length; i++) {
+          hash = (hash * 31 + email.charCodeAt(i)) % 9000
+        }
+        const stableCode = 1000 + Math.abs(hash)
         customerMap.set(email, {
-          id: `CUST-${codeNum}`,
+          id: `CUST-${stableCode}`,
           name: parsedName,
-          email: b.customer_email || 'guest@example.com',
+          email: row.customer_email || email,
           phone: parsedPhone,
           bookings: 1,
           joined: dateStr,
-          status: suspendedEmails.includes(email) ? "Suspended" : "Active",
-          isVip: false
+          status: suspendedEmails.includes(email) ? 'Suspended' : 'Active',
+          isVip: false,
         })
       }
     })
 
-    // 2. Process equipment bookings
-    equipmentBookings.forEach(eb => {
-      const email = (eb.customer_email || 'guest@example.com').toLowerCase()
-      const dateObj = eb.created_at ? new Date(eb.created_at) : new Date()
-      const dateStr = dateObj.toLocaleDateString(language === 'ar' ? 'ar-EG' : 'en-US', {
-        year: 'numeric',
-        month: 'short',
-        day: 'numeric'
-      })
-
-      let parsedName = eb.customer_name || 'Guest User'
-      let parsedPhone = '+966 50 123 4567'
-      if (parsedName.includes(' | ')) {
-        const parts = parsedName.split(' | ')
-        parsedName = parts[0]
-        parsedPhone = parts[1]
-      }
-
-      const existing = customerMap.get(email)
-      if (existing) {
-        existing.bookings += 1
-        if (parsedPhone !== '+966 50 123 4567') {
-          existing.phone = parsedPhone
-        }
-      } else {
-        const codeNum = Math.floor(1000 + Math.random() * 9000)
-        customerMap.set(email, {
-          id: `CUST-${codeNum}`,
-          name: parsedName,
-          email: eb.customer_email || 'guest@example.com',
-          phone: parsedPhone,
-          bookings: 1,
-          joined: dateStr,
-          status: suspendedEmails.includes(email) ? "Suspended" : "Active",
-          isVip: false
-        })
-      }
-    })
-
-    // 3. Mark VIP customers (who have repeat/frequent bookings, i.e., total bookings >= 2)
     customerMap.forEach(cust => {
       cust.isVip = cust.bookings >= 2
     })
-
     setCustomers(Array.from(customerMap.values()))
 
-    // 4. Derive payments from bookings
-    const derivedPayments = bookings.map((b, idx) => {
-      const dateObj = b.created_at ? new Date(b.created_at) : new Date()
-      const dateStr = dateObj.toLocaleDateString(language === 'ar' ? 'ar-EG' : 'en-US', {
-        year: 'numeric',
-        month: 'short',
-        day: 'numeric'
+    const derivedPayments = allUnified
+      .map(({ kind, row }, idx) => {
+        const dateObj = row.created_at ? new Date(row.created_at) : new Date()
+        const dateStr = dateObj.toLocaleDateString(language === 'ar' ? 'ar-SA' : 'en-US', {
+          year: 'numeric',
+          month: 'short',
+          day: 'numeric'
+        })
+        const rawId = row.id || String(idx).padStart(8, '0')
+        const cleanId = rawId.length > 8 ? rawId.substring(0, 8) : rawId
+        const { name: parsedName } = splitCustomerNameAndPhone(row.customer_name, (row as any).customer_phone)
+        const prefix = kind === 'studio' ? 'ST' : kind === 'equipment' ? 'EQ' : 'SRV'
+        const statusRaw = (row.status || '').toLowerCase()
+        const payStatus =
+          statusRaw === 'confirmed' || statusRaw === 'completed'
+            ? 'Paid'
+            : statusRaw === 'cancelled'
+            ? 'Refunded'
+            : 'Pending'
+
+        return {
+          id: `TXN-${prefix}-${cleanId.toUpperCase()}`,
+          rawId,
+          kind,
+          invoice: `INV-${cleanId.toUpperCase()}`,
+          customer: parsedName,
+          amount: Number(row.total_price || 0),
+          date: dateStr,
+          dateRaw: row.booking_date || (row.created_at ? new Date(row.created_at).toISOString().slice(0, 10) : new Date().toISOString().slice(0, 10)),
+          method: resolvePaymentMethodLabel((row as any).payment_method, language as 'ar' | 'en'),
+          status: payStatus,
+        }
       })
-
-      const cleanId = b.id ? (b.id.length > 8 ? b.id.substring(0, 8) : b.id) : String(idx).padStart(4, '0')
-
-      let parsedName = b.customer_name || 'Guest User'
-      if (parsedName.includes(' | ')) {
-        parsedName = parsedName.split(' | ')[0]
-      }
-
-      return {
-        id: `TXN-${cleanId.toUpperCase()}`,
-        invoice: `INV-${cleanId.toUpperCase()}`,
-        customer: parsedName,
-        amount: b.total_price || 0,
-        date: dateStr,
-        dateRaw: b.booking_date || (b.created_at ? new Date(b.created_at).toISOString().slice(0, 10) : new Date().toISOString().slice(0, 10)),
-        method: idx % 3 === 0 ? "Apple Pay" : idx % 3 === 1 ? "Credit Card" : "PayPal",
-        status: b.status === "Confirmed" || b.status === "Completed" ? "Paid" : b.status === "Cancelled" ? "Refunded" : "Pending"
-      }
-    })
+      .sort((a, b) => (b.dateRaw || '').localeCompare(a.dateRaw || ''))
 
     setPayments(derivedPayments)
-  }, [bookings, equipmentBookings, language, suspendedEmails])
-
-  // Coupon modal state
-  const [isCouponModalOpen, setIsCouponModalOpen] = useState(false)
-  const [couponCode, setCouponCode] = useState('')
-  const [couponDiscount, setCouponDiscount] = useState(15)
-  const [couponExpiry, setCouponExpiry] = useState("2026-12-31")
-  const [couponLimit, setCouponLimit] = useState(100)
+  }, [bookings, equipmentBookings, serviceBookings, language, suspendedEmails])
 
   const handleToggleCustomerStatus = (id: string) => {
     const cust = customers.find(c => c.id === id)
@@ -543,155 +551,80 @@ export default function Admin() {
     })
   }
 
-  const handleRefundPayment = async (id: string) => {
-    const txnId = id.replace('TXN-', '')
-    const targetBooking = bookings.find(b => {
-      const cleanId = b.id ? (b.id.length > 8 ? b.id.substring(0, 8) : b.id) : ''
-      return cleanId.toUpperCase() === txnId || b.id === txnId
+  const executeRefundPayment = async (pay: { id: string; rawId: string; kind: 'studio' | 'equipment' | 'service'; customer: string; amount: number }) => {
+    const ok = await updateAdminBookingStatus(pay.kind, pay.rawId, 'Cancelled', { is_refund: true })
+    if (!ok) {
+      toast.error(language === 'ar' ? 'فشل استرداد المبلغ وتحديث الحالة' : 'Failed to process refund')
+      return
+    }
+    if (pay.kind === 'studio') {
+      setBookings(prev => prev.map(b => b.id === pay.rawId ? { ...b, status: 'Cancelled' } : b))
+    } else if (pay.kind === 'equipment') {
+      setEquipmentBookings(prev => prev.map(b => b.id === pay.rawId ? { ...b, status: 'Cancelled' } : b))
+    } else {
+      setServiceBookings(prev => prev.map(b => b.id === pay.rawId ? { ...b, status: 'Cancelled' } : b))
+    }
+    toast.success(language === 'ar' ? 'تم استرداد المبلغ وإلغاء الحجز وإرسال إشعار للعميل' : 'Payment refunded, booking cancelled, and customer notified')
+  }
+
+  const handleRefundPayment = (id: string) => {
+    const pay = payments.find(p => p.id === id)
+    if (!pay) return
+    const isAr = language === 'ar'
+    setConfirmState({
+      open: true,
+      title: isAr ? `تأكيد استرداد ${pay.amount.toLocaleString()} ر.س` : `Confirm Refund (${pay.amount.toLocaleString()} SAR)`,
+      description: isAr
+        ? `سيتم إلغاء حجز العميل (${pay.customer}) وتسجيل عملية استرداد للمبلغ ${pay.amount.toLocaleString()} ر.س في سجل المراجعة.`
+        : `This will cancel ${pay.customer}'s booking and record a refund of ${pay.amount.toLocaleString()} SAR in the audit log.`,
+      confirmLabel: isAr ? 'نعم، استرد المبلغ' : 'Yes, Refund',
+      danger: true,
+      onConfirm: async () => {
+        await executeRefundPayment(pay)
+        setConfirmState(prev => ({ ...prev, open: false }))
+      }
     })
-
-    if (!targetBooking || !targetBooking.id) {
-      // Mock payment refund fallback if target booking doesn't exist (mock payment list)
-      setPayments(prev => prev.map(p => p.id === id ? { ...p, status: "Refunded" } : p))
-      return
-    }
-
-    setBookings(prev => prev.map(b => b.id === targetBooking.id ? { ...b, status: 'Cancelled' } : b))
-
-    const ok = await updateAdminBookingStatus('studio', targetBooking.id, 'Cancelled')
-    if (ok) {
-      toast.success(language === 'ar' ? 'تم استرداد المبلغ وتحديث حالة الحجز' : 'Payment refunded and booking status updated')
-      return
-    }
-
-    const sb = supabase
-    if (isSupabaseConfigured && sb) {
-      try {
-        const { error } = await sb
-          .from('bookings')
-          .update({ status: 'Cancelled' })
-          .eq('id', targetBooking.id)
-        if (error) {
-          toast.error(language === 'ar' ? 'فشل تحديث الحالة في قاعدة البيانات' : 'Failed to update status in database')
-        } else {
-          toast.success(language === 'ar' ? 'تم استرداد المبلغ وتحديث حالة الحجز' : 'Payment refunded and booking status updated')
-        }
-      } catch (e) {
-        console.error("Error refunding payment:", e)
-      }
-    } else {
-      toast.success(language === 'ar' ? 'تم استرداد المبلغ بنجاح!' : 'Payment refunded successfully!')
-    }
   }
 
-  const handleUpdateBookingStatus = async (bookingId: string, newStatus: string) => {
-    setBookings(prev => prev.map(b => b.id === bookingId ? { ...b, status: newStatus } : b))
-
+  const applyBookingStatusChange = async (kind: 'studio' | 'equipment' | 'service', bookingId: string, newStatus: string) => {
     const validStatuses = ['Pending', 'Confirmed', 'Cancelled', 'Completed'] as const
-    if (validStatuses.includes(newStatus as any)) {
-      const ok = await updateAdminBookingStatus('studio', bookingId, newStatus as any)
-      if (ok) {
-        toast.success(language === 'ar' ? 'تم تحديث حالة الحجز بنجاح!' : 'Booking status updated successfully!')
-        return
-      }
-    }
+    if (!validStatuses.includes(newStatus as any)) return
 
-    const sb = supabase
-    if (isSupabaseConfigured && sb) {
-      try {
-        const { error } = await sb
-          .from('bookings')
-          .update({ status: newStatus })
-          .eq('id', bookingId)
-        if (error) {
-          console.error("Error updating status in Supabase:", error.message)
-          toast.error(language === 'ar' ? 'فشل تحديث الحالة في قاعدة البيانات' : 'Failed to update status in database')
-          const originalBookings = await getBookings()
-          setBookings(originalBookings)
-        } else {
-          toast.success(language === 'ar' ? 'تم تحديث حالة الحجز بنجاح!' : 'Booking status updated successfully!')
-        }
-      } catch (e) {
-        console.error("Error updating booking status:", e)
-        const originalBookings = await getBookings()
-        setBookings(originalBookings)
-      }
-    } else {
-      if (typeof window !== 'undefined') {
-        const stored = localStorage.getItem("dynamic_bookings")
-        if (stored) {
-          try {
-            const list = JSON.parse(stored) as Booking[]
-            const updated = list.map(b => b.id === bookingId ? { ...b, status: newStatus } : b)
-            localStorage.setItem("dynamic_bookings", JSON.stringify(updated))
-          } catch(e) {}
-        }
-      }
-      toast.success(language === 'ar' ? 'تم تحديث حالة الحجز بنجاح!' : 'Booking status updated successfully!')
-    }
-  }
-
-  const handleAddCouponSubmit = async (e: React.FormEvent) => {
-    e.preventDefault()
-    if (!couponCode.trim()) return
-    const newCoupon: Coupon = {
-      code: couponCode.trim().toUpperCase(),
-      discount: Number(couponDiscount),
-      usage: 0,
-      limit: Number(couponLimit),
-      expiry: couponExpiry,
-      status: "Active"
-    }
-    const originalCoupons = [...coupons]
-    const updated = [...coupons, newCoupon]
-    setCoupons(updated)
-    
-    const success = await saveCoupon(newCoupon)
-    if (success) {
-      toast.success(language === 'ar' ? "تم إنشاء الكوبون بنجاح!" : "Coupon created successfully!")
-      setIsCouponModalOpen(false)
-      setCouponCode('')
-    } else {
-      toast.error(
-        language === 'ar' 
-          ? "فشل حفظ الكوبون في قاعدة البيانات. تحقق من الصلاحيات والـ RLS." 
-          : "Failed to save coupon to database. Check permissions and RLS."
-      )
-      setCoupons(originalCoupons)
-    }
-  }
-
-  const handleDeleteCoupon = async (code: string) => {
-    if (!window.confirm(language === 'ar' ? 'هل أنت متأكد من حذف هذا الكوبون؟' : 'Are you sure you want to delete this coupon?')) {
+    const ok = await updateAdminBookingStatus(kind, bookingId, newStatus as any)
+    if (!ok) {
+      toast.error(language === 'ar' ? 'فشل تحديث الحالة في قاعدة البيانات' : 'Failed to update status in database')
       return
     }
-    const target = coupons.find(c => c.code === code)
-    const previousCoupons = [...coupons]
-    const updated = coupons.filter(c => c.code !== code)
-    setCoupons(updated)
 
-    if (target?.id) {
-      const ok = await deleteCouponById(target.id)
-      if (ok) {
-        toast.success(language === 'ar' ? "تم حذف الكوبون بنجاح!" : "Coupon deleted successfully!")
-        return
-      }
-    }
-
-    const sb = supabase
-    if (isSupabaseConfigured && sb) {
-      const { error } = await sb.from('coupons').delete().eq('code', code)
-      if (error) {
-        console.error("Error deleting coupon in Supabase:", error.message)
-        toast.error(language === 'ar' ? "فشل حذف الكوبون من قاعدة البيانات" : "Failed to delete coupon from database")
-        setCoupons(previousCoupons)
-      } else {
-        toast.success(language === 'ar' ? "تم حذف الكوبون بنجاح!" : "Coupon deleted successfully!")
-      }
+    if (kind === 'studio') {
+      setBookings(prev => prev.map(b => b.id === bookingId ? { ...b, status: newStatus } : b))
+    } else if (kind === 'equipment') {
+      setEquipmentBookings(prev => prev.map(b => b.id === bookingId ? { ...b, status: newStatus } : b))
     } else {
-      localStorage.setItem("dynamic_coupons", JSON.stringify(updated))
-      toast.success(language === 'ar' ? "تم حذف الكوبون محلياً بنجاح!" : "Coupon deleted locally successfully!")
+      setServiceBookings(prev => prev.map(b => b.id === bookingId ? { ...b, status: newStatus } : b))
     }
+    toast.success(language === 'ar' ? 'تم تحديث حالة الحجز بنجاح!' : 'Booking status updated successfully!')
+  }
+
+  const handleUpdateBookingStatus = (bookingId: string, newStatus: string) => {
+    const isAr = language === 'ar'
+    if (newStatus === 'Cancelled') {
+      setConfirmState({
+        open: true,
+        title: isAr ? 'تأكيد إلغاء الحجز' : 'Confirm Booking Cancellation',
+        description: isAr
+          ? 'سيتم إلغاء هذا الحجز وإشعار العميل بذلك وتحرير الأوقات المحجوزة.'
+          : 'This will cancel the booking, notify the customer, and release the booked slots.',
+        confirmLabel: isAr ? 'نعم، إلغاء الحجز' : 'Cancel Booking',
+        danger: true,
+        onConfirm: async () => {
+          await applyBookingStatusChange('studio', bookingId, 'Cancelled')
+          setConfirmState(prev => ({ ...prev, open: false }))
+        }
+      })
+      return
+    }
+    void applyBookingStatusChange('studio', bookingId, newStatus)
   }
 
   const handleSaveEquipment = async (e: React.FormEvent) => {
@@ -735,17 +668,30 @@ export default function Admin() {
     }
   }
 
-  const handleDeleteEquipment = async (id: string) => {
-    if (window.confirm(language === 'ar' ? 'هل أنت متأكد من حذف هذه المعدة؟' : 'Are you sure you want to delete this equipment?')) {
-      const success = await deleteEquipmentItem(id)
-      if (success) {
-        toast.success(language === 'ar' ? "تم حذف المعدة بنجاح!" : "Equipment deleted successfully!")
-        const updatedList = await getEquipment()
-        setEquipment(updatedList)
-      } else {
-        toast.error(language === 'ar' ? "فشل حذف المعدة من قاعدة البيانات" : "Failed to delete equipment from database")
+  const handleDeleteEquipment = (id: string) => {
+    const item = equipment.find(e => e.id === id)
+    const itemName = item ? (language === 'ar' ? item.nameAr : item.name) : id
+    const isAr = language === 'ar'
+    setConfirmState({
+      open: true,
+      title: isAr ? `حذف المعدة: ${itemName}` : `Delete Equipment: ${itemName}`,
+      description: isAr
+        ? 'سيتم حذف هذه المعدة من كتالوج التأجير نهائياً.'
+        : 'This equipment item will be permanently removed from the rental catalog.',
+      confirmLabel: isAr ? 'نعم، احذف' : 'Delete',
+      danger: true,
+      onConfirm: async () => {
+        const success = await deleteEquipmentItem(id)
+        if (success) {
+          toast.success(isAr ? "تم حذف المعدة بنجاح!" : "Equipment deleted successfully!")
+          const updatedList = await getEquipment()
+          setEquipment(updatedList)
+        } else {
+          toast.error(isAr ? "فشل حذف المعدة من قاعدة البيانات" : "Failed to delete equipment from database")
+        }
+        setConfirmState(prev => ({ ...prev, open: false }))
       }
-    }
+    })
   }
 
   const openAddEquipmentModal = () => {
@@ -790,6 +736,10 @@ export default function Admin() {
     setStudioCapacity(15)
     setStudioLocation('')
     setStudioLocationAr('')
+    setStudioOpenTime('09:00')
+    setStudioCloseTime('22:00')
+    setStudioHalfDayPrice('')
+    setStudioFullDayPrice('')
     setUploadedImages([])
     setAmenitiesText('')
     setAmenitiesArText('')
@@ -811,6 +761,10 @@ export default function Admin() {
     setStudioCapacity(studio.capacity || 15)
     setStudioLocation(studio.location || '')
     setStudioLocationAr(studio.locationAr || '')
+    setStudioOpenTime(studio.openTime || '09:00')
+    setStudioCloseTime(studio.closeTime || '22:00')
+    setStudioHalfDayPrice(studio.halfDayPrice !== null && studio.halfDayPrice !== undefined ? String(studio.halfDayPrice) : '')
+    setStudioFullDayPrice(studio.fullDayPrice !== null && studio.fullDayPrice !== undefined ? String(studio.fullDayPrice) : '')
     setUploadedImages(studio.images || [])
     setAmenitiesText((studio.amenities || []).join('\n'))
     setAmenitiesArText((studio.amenitiesAr || []).join('\n'))
@@ -820,21 +774,53 @@ export default function Admin() {
     setIsStudioModalOpen(true)
   }
 
-  const handleDeleteStudio = async (studioId: string) => {
-    if (!window.confirm(language === 'ar' ? 'هل أنت متأكد من حذف هذا الاستوديو؟' : 'Are you sure you want to delete this studio?')) {
-      return
-    }
-    const previousStudios = [...studios]
-    const updated = studios.filter(s => s.id !== studioId)
-    setStudios(updated)
-
-    const ok = await deleteStudio(studioId)
-    if (ok) {
-      toast.success(language === 'ar' ? "تم حذف الاستوديو بنجاح!" : "Studio deleted successfully!")
-    } else {
-      toast.error(language === 'ar' ? "فشل حذف الاستوديو من قاعدة البيانات" : "Failed to delete studio from database")
-      setStudios(previousStudios)
-    }
+  const handleDeleteStudio = (studioId: string) => {
+    const target = studios.find(s => s.id === studioId)
+    const studioDisplay = target ? (language === 'ar' ? target.nameAr || target.name : target.name) : studioId
+    const isAr = language === 'ar'
+    setConfirmState({
+      open: true,
+      title: isAr ? `حذف الاستوديو: ${studioDisplay}` : `Delete Studio: ${studioDisplay}`,
+      description: isAr
+        ? 'في حال وجود حجوزات سابقة لهذا الاستوديو لن يُسمح بالحذف لحماية الفواتير، ويمكنك أرشفته بدلاً من ذلك.'
+        : 'Studios with historical bookings are protected from hard deletion; we will offer archiving instead.',
+      confirmLabel: isAr ? 'متابعة الحذف' : 'Delete Studio',
+      danger: true,
+      onConfirm: async () => {
+        const res = await deleteStudioDetailed(studioId)
+        if (res.ok) {
+          setStudios(prev => prev.filter(s => s.id !== studioId))
+          toast.success(isAr ? 'تم حذف الاستوديو بنجاح!' : 'Studio deleted successfully!')
+          setConfirmState(prev => ({ ...prev, open: false }))
+          return
+        }
+        if (res.conflict && target) {
+          setConfirmState({
+            open: true,
+            title: isAr ? 'الاستوديو مرتبط بحجوزات سابقة' : 'Studio Has Existing Bookings',
+            description: isAr
+              ? `الاستوديو "${studioDisplay}" مرتبط بفواتير وحجوزات مسجلة. هل ترغب في أرشفته (إخفاؤه من الحجوزات الجديدة) بدلاً من الحذف؟`
+              : `"${studioDisplay}" has historical bookings. Archive it so no new bookings can be made while keeping invoice records intact?`,
+            confirmLabel: isAr ? 'أرشفة الاستوديو' : 'Archive Studio',
+            danger: false,
+            onConfirm: async () => {
+              const archived = { ...target, isActive: false }
+              const saved = await saveStudio(archived)
+              if (saved) {
+                setStudios(prev => prev.map(s => s.id === target.id ? archived : s))
+                toast.success(isAr ? 'تمت أرشفة الاستوديو بنجاح' : 'Studio archived successfully')
+              } else {
+                toast.error(isAr ? 'تعذر أرشفة الاستوديو' : 'Failed to archive studio')
+              }
+              setConfirmState(prev => ({ ...prev, open: false }))
+            }
+          })
+          return
+        }
+        toast.error(isAr ? 'فشل حذف الاستوديو من قاعدة البيانات' : 'Failed to delete studio')
+        setConfirmState(prev => ({ ...prev, open: false }))
+      }
+    })
   }
 
   const handleSaveStudio = async (e: React.FormEvent) => {
@@ -868,7 +854,13 @@ export default function Admin() {
       equipment: parsedEquipment,
       equipmentAr: parsedEquipmentAr,
       location: studioLocation,
-      locationAr: studioLocationAr
+      locationAr: studioLocationAr,
+      openTime: studioOpenTime || '09:00',
+      closeTime: studioCloseTime || '22:00',
+      halfDayPrice: studioHalfDayPrice ? Number(studioHalfDayPrice) : null,
+      fullDayPrice: studioFullDayPrice ? Number(studioFullDayPrice) : null,
+      maintenance_periods: editingStudio?.maintenance_periods || [],
+      isActive: editingStudio?.isActive ?? true,
     }
 
     const previousStudios = [...studios]
@@ -941,64 +933,29 @@ export default function Admin() {
     return { year: null, month: null }
   }
 
-  // Calculate dynamic monthly revenue for the chart across all booking types
-  const getMonthlyRevenueData = () => {
-    const allRevenueBookings = [
-      ...bookings,
-      ...equipmentBookings,
-      ...serviceBookings,
-    ]
-    if (allRevenueBookings.length === 0) {
-      return [
-        { month: language === 'ar' ? 'يناير' : 'Jan', pct: 40 },
-        { month: language === 'ar' ? 'فبراير' : 'Feb', pct: 55 },
-        { month: language === 'ar' ? 'مارس' : 'Mar', pct: 45 },
-        { month: language === 'ar' ? 'أبريل' : 'Apr', pct: 70 },
-        { month: language === 'ar' ? 'مايو' : 'May', pct: 85 },
-        { month: language === 'ar' ? 'يونيو' : 'Jun', pct: 95 }
-      ]
-    }
+  const chartSummary = useMemo(
+    () =>
+      computeMonthlyRevenueSummary(
+        bookings,
+        equipmentBookings,
+        serviceBookings,
+        language as 'ar' | 'en'
+      ),
+    [bookings, equipmentBookings, serviceBookings, language]
+  )
+  const chartData = chartSummary.points
 
-    const monthlyMap: { [key: string]: number } = {
-      'Jan': 0, 'Feb': 0, 'Mar': 0, 'Apr': 0, 'May': 0, 'Jun': 0,
-      'Jul': 0, 'Aug': 0, 'Sep': 0, 'Oct': 0, 'Nov': 0, 'Dec': 0
-    }
-
-    allRevenueBookings.forEach(b => {
-      if (b.status !== 'Cancelled' && b.booking_date) {
-        const dateObj = new Date(b.booking_date)
-        const monthShort = dateObj.toLocaleString('en-US', { month: 'short' })
-        if (monthlyMap[monthShort] !== undefined) {
-          monthlyMap[monthShort] += (b.total_price || 0)
-        }
-      }
+  // Available years dynamically from bookings
+  const availableYears = useMemo(() => {
+    const years = new Set<string>([String(new Date().getFullYear())])
+    ;[...bookings, ...equipmentBookings, ...serviceBookings].forEach(b => {
+      const { year } = getYearAndMonth(b.booking_date)
+      if (year) years.add(String(year))
     })
-    
-    const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
-    const arMonths = ['يناير', 'فبراير', 'مارس', 'أبريل', 'مايو', 'يونيو', 'يوليو', 'أغسطس', 'سبتمبر', 'أكتوبر', 'نوفمبر', 'ديسمبر']
-    const currentMonthIdx = new Date().getMonth()
-    
-    const last6Months = []
-    for (let i = 5; i >= 0; i--) {
-      const idx = (currentMonthIdx - i + 12) % 12
-      const m = months[idx]
-      const mAr = arMonths[idx]
-      last6Months.push({
-        month: language === 'ar' ? mAr : m,
-        val: monthlyMap[m] || 0
-      })
-    }
-    
-    const maxVal = Math.max(...last6Months.map(d => d.val), 1)
-    return last6Months.map(d => ({
-      month: d.month,
-      pct: (d.val / maxVal) * 100
-    }))
-  }
+    return Array.from(years).sort((a, b) => Number(b) - Number(a))
+  }, [bookings, equipmentBookings, serviceBookings])
 
-  const chartData = getMonthlyRevenueData()
-
-  // Base filtered bookings list based on Month and Year (and search query below)
+  // Base filtered bookings list based on Month and Year
   const dateFilteredBookings = bookings.filter(b => {
     if (filterMonth !== 'all' || filterYear !== 'all') {
       const { year, month } = getYearAndMonth(b.booking_date)
@@ -1017,6 +974,15 @@ export default function Admin() {
     return true
   })
 
+  const dateFilteredServiceBookings = serviceBookings.filter(sb => {
+    if (filterMonth !== 'all' || filterYear !== 'all') {
+      const { year, month } = getYearAndMonth(sb.booking_date)
+      if (filterYear !== 'all' && String(year) !== filterYear) return false
+      if (filterMonth !== 'all' && String(month) !== filterMonth) return false
+    }
+    return true
+  })
+
   // Date-filtered payments for stats
   const dateFilteredPayments = payments.filter(p => {
     if (filterMonth !== 'all' || filterYear !== 'all') {
@@ -1027,15 +993,40 @@ export default function Admin() {
     return true
   })
 
-  const computedRevenue = dateFilteredBookings.reduce((sum, b) => sum + (b.total_price || 0), 0) + 
-    dateFilteredEquipmentBookings.reduce((sum, eb) => sum + (eb.total_price || 0), 0)
-  const uniqueCustomersCount = new Set(dateFilteredBookings.map(b => b.customer_email)).size
+  const nonCancelledStudio = dateFilteredBookings.filter(b => (b.status || '').toLowerCase() !== 'cancelled')
+  const nonCancelledEq = dateFilteredEquipmentBookings.filter(eb => (eb.status || '').toLowerCase() !== 'cancelled')
+  const nonCancelledSrv = dateFilteredServiceBookings.filter(sb => (sb.status || '').toLowerCase() !== 'cancelled')
+
+  const confirmedRevenue =
+    nonCancelledStudio.filter(b => b.status === 'Confirmed' || b.status === 'Completed').reduce((s, b) => s + Number(b.total_price || 0), 0) +
+    nonCancelledEq.filter(b => b.status === 'Confirmed' || b.status === 'Completed').reduce((s, b) => s + Number(b.total_price || 0), 0) +
+    nonCancelledSrv.filter(b => b.status === 'Confirmed' || b.status === 'Completed').reduce((s, b) => s + Number(b.total_price || 0), 0)
+
+  const pendingRevenue =
+    nonCancelledStudio.filter(b => !b.status || b.status.toLowerCase().includes('pend')).reduce((s, b) => s + Number(b.total_price || 0), 0) +
+    nonCancelledEq.filter(b => !b.status || b.status.toLowerCase().includes('pend')).reduce((s, b) => s + Number(b.total_price || 0), 0) +
+    nonCancelledSrv.filter(b => !b.status || b.status.toLowerCase().includes('pend')).reduce((s, b) => s + Number(b.total_price || 0), 0)
+
+  const computedRevenue = confirmedRevenue + pendingRevenue
+
+  const uniqueCustomersCount = new Set(
+    [...nonCancelledStudio, ...nonCancelledEq, ...nonCancelledSrv]
+      .map(b => (b.customer_email || '').trim().toLowerCase())
+      .filter(Boolean)
+  ).size
+
+  const actualUtilizationPct = useMemo(
+    () => computeActualUtilization(bookings, studios),
+    [bookings, studios]
+  )
 
   const ANALYTICS = {
-    revenue: `${computedRevenue.toLocaleString()} ﷼`,
-    bookings: String(dateFilteredBookings.length + dateFilteredEquipmentBookings.length),
-    utilization: "72%",
-    customers: String(uniqueCustomersCount || 92)
+    revenue: `${computedRevenue.toLocaleString()} ر.س`,
+    confirmedRevenue: `${confirmedRevenue.toLocaleString()} ر.س`,
+    pendingRevenue: `${pendingRevenue.toLocaleString()} ر.س`,
+    bookings: String(nonCancelledStudio.length + nonCancelledEq.length + nonCancelledSrv.length),
+    utilization: `${actualUtilizationPct}%`,
+    customers: String(uniqueCustomersCount)
   }
 
   // Calculate payment stats based on derived payments
@@ -1044,30 +1035,32 @@ export default function Admin() {
   const totalRefunded = dateFilteredPayments.filter(p => p.status === 'Refunded').reduce((sum, p) => sum + p.amount, 0)
 
   const filteredBookings = bookings.filter(b => {
-    // Search query filter
+    const resolvedStudio = resolveStudioDisplayName(b.studio_id, b.studio_name, b.studio_name_ar, studiosMap, language as 'ar' | 'en')
     const matchesSearch = (b.customer_name || '').toLowerCase().includes(searchQuery.toLowerCase()) ||
+      resolvedStudio.toLowerCase().includes(searchQuery.toLowerCase()) ||
       (b.studio_name || '').toLowerCase().includes(searchQuery.toLowerCase()) ||
       (b.id || '').toLowerCase().includes(searchQuery.toLowerCase())
     if (!matchesSearch) return false
 
-    // Month/Year filter
     const { year, month } = getYearAndMonth(b.booking_date)
     if (filterYear !== 'all' && String(year) !== filterYear) return false
     if (filterMonth !== 'all' && String(month) !== filterMonth) return false
     return true
   }).map(b => {
-    let parsedName = b.customer_name || 'Guest User'
-    if (parsedName.includes(' | ')) {
-      parsedName = parsedName.split(' | ')[0]
-    }
+    const { name: parsedName, phone: parsedPhone } = splitCustomerNameAndPhone(b.customer_name, (b as any).customer_phone)
+    const studioDisplay = resolveStudioDisplayName(b.studio_id, b.studio_name, b.studio_name_ar, studiosMap, language as 'ar' | 'en')
     return {
       id: b.id || 'BK-NEW',
       customer: parsedName,
-      studio: language === 'ar' ? b.studio_name_ar : b.studio_name,
+      customerPhone: parsedPhone,
+      email: b.customer_email || '',
+      studio: studioDisplay,
       date: b.booking_date,
       bookingDate: b.booking_date,
       timeSlots: Array.isArray(b.time_slots) ? b.time_slots : [],
       revenue: b.total_price,
+      paymentMethod: (b as any).payment_method || '',
+      guests: (b as any).guests,
       status: b.status
     }
   })
@@ -1136,51 +1129,25 @@ export default function Admin() {
     (s.categoryAr || '').toLowerCase().includes(searchQuery.toLowerCase())
   )
 
-  const handleUpdateServiceBookingStatus = async (bookingId: string, newStatus: string) => {
-    setServiceBookings(prev => prev.map(b => b.id === bookingId ? { ...b, status: newStatus } : b))
-
-    const validStatuses = ['Pending', 'Confirmed', 'Cancelled', 'Completed'] as const
-    if (validStatuses.includes(newStatus as any)) {
-      const ok = await updateAdminBookingStatus('service', bookingId, newStatus as any)
-      if (ok) {
-        toast.success(language === 'ar' ? 'تم تحديث حالة حجز الخدمة بنجاح!' : 'Service booking status updated successfully!')
-        return
-      }
-    }
-
-    const sb = supabase
-    if (isSupabaseConfigured && sb) {
-      try {
-        const { error } = await sb
-          .from('booking_services')
-          .update({ status: newStatus })
-          .eq('id', bookingId)
-        if (error) {
-          console.error("Error updating service booking status in Supabase:", error.message)
-          toast.error(language === 'ar' ? 'فشل تحديث حالة الحجز في قاعدة البيانات' : 'Failed to update status in database')
-          const original = await getServiceBookings()
-          setServiceBookings(original)
-        } else {
-          toast.success(language === 'ar' ? 'تم تحديث حالة حجز الخدمة بنجاح!' : 'Service booking status updated successfully!')
+  const handleUpdateServiceBookingStatus = (bookingId: string, newStatus: string) => {
+    const isAr = language === 'ar'
+    if (newStatus === 'Cancelled') {
+      setConfirmState({
+        open: true,
+        title: isAr ? 'تأكيد إلغاء حجز الخدمة' : 'Confirm Service Cancellation',
+        description: isAr
+          ? 'سيتم إلغاء حجز الخدمة وإشعار العميل بذلك.'
+          : 'This will cancel the service booking and notify the customer.',
+        confirmLabel: isAr ? 'نعم، إلغاء الحجز' : 'Cancel Booking',
+        danger: true,
+        onConfirm: async () => {
+          await applyBookingStatusChange('service', bookingId, 'Cancelled')
+          setConfirmState(prev => ({ ...prev, open: false }))
         }
-      } catch (e) {
-        console.error("Error updating service booking status:", e)
-        const original = await getServiceBookings()
-        setServiceBookings(original)
-      }
-    } else {
-      if (typeof window !== 'undefined') {
-        const stored = localStorage.getItem("dynamic_service_bookings")
-        if (stored) {
-          try {
-            const list = JSON.parse(stored) as ServiceBooking[]
-            const updated = list.map(b => b.id === bookingId ? { ...b, status: newStatus } : b)
-            localStorage.setItem("dynamic_service_bookings", JSON.stringify(updated))
-          } catch(e) {}
-        }
-      }
-      toast.success(language === 'ar' ? 'تم تحديث حالة حجز الخدمة بنجاح!' : 'Service booking status updated successfully!')
+      })
+      return
     }
+    void applyBookingStatusChange('service', bookingId, newStatus)
   }
 
   const openAddServiceModal = () => {
@@ -1273,17 +1240,30 @@ export default function Admin() {
     }
   }
 
-  const handleDeleteService = async (id: string) => {
-    if (confirm(language === 'ar' ? 'هل أنت تأكد من رغبتك في حذف هذه الخدمة؟' : 'Are you sure you want to delete this service?')) {
-      const success = await deleteServiceItem(id)
-      if (success) {
-        toast.success(language === 'ar' ? 'تم حذف الخدمة بنجاح!' : 'Service deleted successfully!')
-        const updatedList = await getServices()
-        setServices(updatedList)
-      } else {
-        toast.error(language === 'ar' ? 'حدث خطأ أثناء حذف الخدمة' : 'Failed to delete service')
+  const handleDeleteService = (id: string) => {
+    const srv = services.find(s => s.id === id)
+    const srvName = srv ? (language === 'ar' ? (srv.titleAr || srv.title) : srv.title) : id
+    const isAr = language === 'ar'
+    setConfirmState({
+      open: true,
+      title: isAr ? `حذف الخدمة: ${srvName}` : `Delete Service: ${srvName}`,
+      description: isAr
+        ? 'سيتم إزالة هذه الخدمة من باقات الحجز المتاحة للعملاء.'
+        : 'This service will be permanently removed from client booking options.',
+      confirmLabel: isAr ? 'نعم، احذف' : 'Delete',
+      danger: true,
+      onConfirm: async () => {
+        const success = await deleteServiceItem(id)
+        if (success) {
+          toast.success(isAr ? 'تم حذف الخدمة بنجاح!' : 'Service deleted successfully!')
+          const updatedList = await getServices()
+          setServices(updatedList)
+        } else {
+          toast.error(isAr ? 'حدث خطأ أثناء حذف الخدمة' : 'Failed to delete service')
+        }
+        setConfirmState(prev => ({ ...prev, open: false }))
       }
-    }
+    })
   }
 
   const [isTranslatingService, setIsTranslatingService] = useState(false)
@@ -1399,7 +1379,14 @@ export default function Admin() {
         if (filterMonth !== 'all' && String(month) !== filterMonth) return false
         return true
       })
-      return hasStudioBooking || hasEqBooking
+      const hasSrvBooking = serviceBookings.some(sb => {
+        if ((sb.customer_email || '').toLowerCase() !== email) return false
+        const { year, month } = getYearAndMonth(sb.booking_date)
+        if (filterYear !== 'all' && String(year) !== filterYear) return false
+        if (filterMonth !== 'all' && String(month) !== filterMonth) return false
+        return true
+      })
+      return hasStudioBooking || hasEqBooking || hasSrvBooking
     }
     
     return true
@@ -1411,67 +1398,68 @@ export default function Admin() {
     p.id.toLowerCase().includes(searchQuery.toLowerCase())
   )
 
-  const handleUpdateEquipmentBookingStatus = async (bookingId: string, newStatus: string) => {
-    setEquipmentBookings(prev => prev.map(b => b.id === bookingId ? { ...b, status: newStatus } : b))
-
-    const validStatuses = ['Pending', 'Confirmed', 'Cancelled', 'Completed'] as const
-    if (validStatuses.includes(newStatus as any)) {
-      const ok = await updateAdminBookingStatus('equipment', bookingId, newStatus as any)
-      if (ok) {
-        toast.success(language === 'ar' ? 'تم تحديث حالة الحجز بنجاح!' : 'Booking status updated successfully!')
-        return
-      }
-    }
-
-    const sb = supabase
-    if (isSupabaseConfigured && sb) {
-      try {
-        const { error } = await sb
-          .from('booking_equipment')
-          .update({ status: newStatus })
-          .eq('id', bookingId)
-        if (error) {
-          console.error("Error updating status in Supabase:", error.message)
-          toast.error(language === 'ar' ? 'فشل تحديث الحالة في قاعدة البيانات' : 'Failed to update status in database')
-          const original = await getEquipmentBookings()
-          setEquipmentBookings(original)
-        } else {
-          toast.success(language === 'ar' ? 'تم تحديث حالة الحجز بنجاح!' : 'Booking status updated successfully!')
+  const handleUpdateEquipmentBookingStatus = (bookingId: string, newStatus: string) => {
+    const isAr = language === 'ar'
+    if (newStatus === 'Cancelled') {
+      setConfirmState({
+        open: true,
+        title: isAr ? 'تأكيد إلغاء حجز المعدات' : 'Confirm Equipment Cancellation',
+        description: isAr
+          ? 'سيتم إلغاء حجز المعدات وإشعار العميل وإعادة الكميات للمخزون المتاح.'
+          : 'This will cancel the rental, notify the customer, and return gear to available stock.',
+        confirmLabel: isAr ? 'نعم، إلغاء الحجز' : 'Cancel Booking',
+        danger: true,
+        onConfirm: async () => {
+          await applyBookingStatusChange('equipment', bookingId, 'Cancelled')
+          setConfirmState(prev => ({ ...prev, open: false }))
         }
-      } catch (e) {
-        console.error("Error updating equipment booking status:", e)
-        const original = await getEquipmentBookings()
-        setEquipmentBookings(original)
-      }
-    } else {
-      if (typeof window !== 'undefined') {
-        const stored = localStorage.getItem("dynamic_equipment_bookings")
-        if (stored) {
-          try {
-            const list = JSON.parse(stored) as EquipmentBooking[]
-            const updated = list.map(b => b.id === bookingId ? { ...b, status: newStatus } : b)
-            localStorage.setItem("dynamic_equipment_bookings", JSON.stringify(updated))
-          } catch(e) {}
-        }
-      }
-      toast.success(language === 'ar' ? 'تم تحديث حالة الحجز بنجاح!' : 'Booking status updated successfully!')
+      })
+      return
     }
+    void applyBookingStatusChange('equipment', bookingId, newStatus)
   }
 
-  const handleOpenAvailability = (studioId: string, studioNameField: string) => {
-    setSelectedStudioForAvailability({ id: studioId, name: studioNameField })
-    setSelectedStudioAvailability(getStudioAvailability(studioId))
+  const handleOpenAvailability = (studioId: string, studioNameField: string, kind: 'studio' | 'service' = 'studio') => {
+    setSelectedStudioForAvailability({ id: studioId, name: studioNameField, kind })
     setCurrentCalendarDate(new Date())
+    if (kind === 'studio') {
+      const st = studiosMap.get(String(studioId))
+      const blocked: string[] = []
+      ;(st?.maintenance_periods || []).forEach(p => {
+        if (!p.start_date) return
+        const end = p.end_date || p.start_date
+        const cur = new Date(`${p.start_date}T00:00:00Z`)
+        const endDt = new Date(`${end}T00:00:00Z`)
+        while (!Number.isNaN(cur.getTime()) && cur <= endDt) {
+          blocked.push(cur.toISOString().slice(0, 10))
+          cur.setUTCDate(cur.getUTCDate() + 1)
+        }
+      })
+      setBlockedMaintenanceDates(blocked)
+    } else {
+      setSelectedStudioAvailability(getStudioAvailability(studioId))
+    }
   }
 
   const handleToggleDay = (dateStr: string) => {
     if (!selectedStudioForAvailability) return
+    if (selectedStudioForAvailability.kind === 'studio') {
+      setBlockedMaintenanceDates(prev =>
+        prev.includes(dateStr) ? prev.filter(d => d !== dateStr) : [...prev, dateStr].sort()
+      )
+      return
+    }
     const updated = toggleDateAvailability(selectedStudioForAvailability.id, dateStr)
     setSelectedStudioAvailability(updated)
   }
 
   const handleMakeAllAvailable = () => {
     if (!selectedStudioForAvailability) return
+    if (selectedStudioForAvailability.kind === 'studio') {
+      const monthPrefix = `${currentCalendarDate.getFullYear()}-${String(currentCalendarDate.getMonth() + 1).padStart(2, '0')}`
+      setBlockedMaintenanceDates(prev => prev.filter(d => !d.startsWith(monthPrefix)))
+      return
+    }
     const dates: string[] = []
     const today = new Date()
     for (let i = 0; i < 30; i++) {
@@ -1485,8 +1473,48 @@ export default function Admin() {
 
   const handleBlockAllDays = () => {
     if (!selectedStudioForAvailability) return
+    if (selectedStudioForAvailability.kind === 'studio') {
+      const year = currentCalendarDate.getFullYear()
+      const month = currentCalendarDate.getMonth()
+      const total = new Date(year, month + 1, 0).getDate()
+      const monthDates: string[] = []
+      for (let i = 1; i <= total; i++) {
+        monthDates.push(`${year}-${String(month + 1).padStart(2, '0')}-${String(i).padStart(2, '0')}`)
+      }
+      setBlockedMaintenanceDates(prev => Array.from(new Set([...prev, ...monthDates])).sort())
+      return
+    }
     setStudioAvailability(selectedStudioForAvailability.id, [])
     setSelectedStudioAvailability([])
+  }
+
+  const handleSaveAvailability = async () => {
+    if (!selectedStudioForAvailability) return
+    if (selectedStudioForAvailability.kind !== 'studio') {
+      setSelectedStudioForAvailability(null)
+      return
+    }
+    const st = studiosMap.get(String(selectedStudioForAvailability.id))
+    if (!st) {
+      setSelectedStudioForAvailability(null)
+      return
+    }
+    setIsSavingAvailability(true)
+    const periods = blockedMaintenanceDates.map(d => ({
+      start_date: d,
+      end_date: d,
+      reason: 'Closed / Maintenance',
+    }))
+    const updatedStudio: Studio = { ...st, maintenance_periods: periods }
+    const ok = await saveStudio(updatedStudio)
+    setIsSavingAvailability(false)
+    if (ok) {
+      setStudios(prev => prev.map(item => item.id === st.id ? updatedStudio : item))
+      toast.success(language === 'ar' ? 'تم حفظ أيام الإغلاق والصيانة في قاعدة البيانات!' : 'Blocked dates saved to database!')
+      setSelectedStudioForAvailability(null)
+    } else {
+      toast.error(language === 'ar' ? 'تعذر حفظ أيام الصيانة' : 'Failed to save blocked dates')
+    }
   }
 
   const currentMonth = currentCalendarDate.getMonth()
@@ -1513,35 +1541,44 @@ export default function Admin() {
 
   // Reports and Statistics Calculations
   const getReportsData = () => {
-    const studioRev = bookings.reduce((sum, b) => sum + (b.total_price || 0), 0)
-    const eqRev = equipmentBookings.reduce((sum, b) => sum + (b.total_price || 0), 0)
-    const totalRev = studioRev + eqRev
+    const activeStudio = bookings.filter(b => (b.status || '').toLowerCase() !== 'cancelled')
+    const activeEq = equipmentBookings.filter(b => (b.status || '').toLowerCase() !== 'cancelled')
+    const activeSrv = serviceBookings.filter(b => (b.status || '').toLowerCase() !== 'cancelled')
+
+    const studioRev = activeStudio.reduce((sum, b) => sum + Number(b.total_price || 0), 0)
+    const eqRev = activeEq.reduce((sum, b) => sum + Number(b.total_price || 0), 0)
+    const srvRev = activeSrv.reduce((sum, b) => sum + Number(b.total_price || 0), 0)
+    const totalRev = studioRev + eqRev + srvRev
     
-    const activeStudioBookings = bookings.filter(b => b.status === 'Confirmed' || b.status === 'Completed').length
-    const activeEqBookings = equipmentBookings.filter(b => b.status === 'Confirmed' || b.status === 'Completed').length
+    const activeStudioBookings = activeStudio.filter(b => b.status === 'Confirmed' || b.status === 'Completed').length
+    const activeEqBookings = activeEq.filter(b => b.status === 'Confirmed' || b.status === 'Completed').length
+    const activeSrvBookings = activeSrv.filter(b => b.status === 'Confirmed' || b.status === 'Completed').length
 
     // Studio ranking
-    const studioStats: { [name: string]: { name: string; nameAr: string; count: number; revenue: number } } = {}
-    bookings.forEach(b => {
-      const key = b.studio_name || 'Unknown'
+    const studioStats: { [id: string]: { name: string; nameAr: string; count: number; revenue: number } } = {}
+    activeStudio.forEach(b => {
+      const resolvedEn = resolveStudioDisplayName(b.studio_id, b.studio_name, b.studio_name_ar, studiosMap, 'en')
+      const resolvedAr = resolveStudioDisplayName(b.studio_id, b.studio_name, b.studio_name_ar, studiosMap, 'ar')
+      const key = String(b.studio_id || resolvedEn)
       if (!studioStats[key]) {
         studioStats[key] = {
-          name: b.studio_name || 'Unknown',
-          nameAr: b.studio_name_ar || 'غرفة استوديو',
+          name: resolvedEn,
+          nameAr: resolvedAr,
           count: 0,
           revenue: 0
         }
       }
       studioStats[key].count++
-      studioStats[key].revenue += (b.total_price || 0)
+      studioStats[key].revenue += Number(b.total_price || 0)
     })
     const rankedStudios = Object.values(studioStats).sort((a, b) => b.revenue - a.revenue)
 
     // Equipment ranking
     const eqStats: { [name: string]: { name: string; nameAr: string; count: number; revenue: number } } = {}
-    equipmentBookings.forEach(b => {
+    activeEq.forEach(b => {
       const names = b.equipment_names || []
       const namesAr = b.equipment_names_ar || []
+      if (names.length === 0) return
       names.forEach((name, idx) => {
         const arName = namesAr[idx] || name
         if (!eqStats[name]) {
@@ -1553,47 +1590,37 @@ export default function Admin() {
           }
         }
         eqStats[name].count++
-        eqStats[name].revenue += (b.total_price / names.length) || 0
+        eqStats[name].revenue += (Number(b.total_price || 0) / names.length) || 0
       })
     })
     const rankedEquipment = Object.values(eqStats).sort((a, b) => b.revenue - a.revenue)
 
-    // Customer spending ranking
+    // Customer spending ranking across all 3 channels
     const customerStats: { [email: string]: { name: string; email: string; count: number; spend: number } } = {}
-    bookings.forEach(b => {
-      const key = b.customer_email || 'guest'
+    ;[...activeStudio, ...activeEq, ...activeSrv].forEach(b => {
+      const key = (b.customer_email || 'guest').toLowerCase()
+      const { name: cleanName } = splitCustomerNameAndPhone(b.customer_name)
       if (!customerStats[key]) {
         customerStats[key] = {
-          name: b.customer_name || 'Guest',
-          email: key,
+          name: cleanName,
+          email: b.customer_email || key,
           count: 0,
           spend: 0
         }
       }
       customerStats[key].count++
-      customerStats[key].spend += (b.total_price || 0)
-    })
-    equipmentBookings.forEach(b => {
-      const key = b.customer_email || 'guest'
-      if (!customerStats[key]) {
-        customerStats[key] = {
-          name: b.customer_name || 'Guest',
-          email: key,
-          count: 0,
-          spend: 0
-        }
-      }
-      customerStats[key].count++
-      customerStats[key].spend += (b.total_price || 0)
+      customerStats[key].spend += Number(b.total_price || 0)
     })
     const rankedCustomers = Object.values(customerStats).sort((a, b) => b.spend - a.spend).slice(0, 5)
 
     return {
       studioRev,
       eqRev,
+      srvRev,
       totalRev,
       activeStudioBookings,
       activeEqBookings,
+      activeSrvBookings,
       rankedStudios,
       rankedEquipment,
       rankedCustomers
@@ -1605,24 +1632,29 @@ export default function Admin() {
   // Excel Exporter using SheetJS
   const downloadExcelReport = () => {
     const isAr = language === 'ar'
+    const unit = isAr ? 'ر.س' : 'SAR'
     
     // 1. Summary Sheet Data
     const summaryData = [
       {
         [isAr ? 'المؤشر' : 'Metric']: isAr ? 'عائدات الاستوديوهات' : 'Studio Revenue',
-        [isAr ? 'القيمة' : 'Value']: `$${reportsData.studioRev.toLocaleString()}`
+        [isAr ? 'القيمة' : 'Value']: `${reportsData.studioRev.toLocaleString()} ${unit}`
       },
       {
         [isAr ? 'المؤشر' : 'Metric']: isAr ? 'عائدات المعدات' : 'Equipment Revenue',
-        [isAr ? 'القيمة' : 'Value']: `$${reportsData.eqRev.toLocaleString()}`
+        [isAr ? 'القيمة' : 'Value']: `${reportsData.eqRev.toLocaleString()} ${unit}`
+      },
+      {
+        [isAr ? 'المؤشر' : 'Metric']: isAr ? 'عائدات الخدمات' : 'Services Revenue',
+        [isAr ? 'القيمة' : 'Value']: `${reportsData.srvRev.toLocaleString()} ${unit}`
       },
       {
         [isAr ? 'المؤشر' : 'Metric']: isAr ? 'اجمالي العائدات' : 'Total Revenue',
-        [isAr ? 'القيمة' : 'Value']: `$${reportsData.totalRev.toLocaleString()}`
+        [isAr ? 'القيمة' : 'Value']: `${reportsData.totalRev.toLocaleString()} ${unit}`
       },
       {
-        [isAr ? 'المؤشر' : 'Metric']: isAr ? 'اجمالي الحجوزات' : 'Total Bookings',
-        [isAr ? 'القيمة' : 'Value']: reportsData.activeStudioBookings + reportsData.activeEqBookings
+        [isAr ? 'المؤشر' : 'Metric']: isAr ? 'الحجوزات المؤكدة والمكتملة' : 'Confirmed & Completed Bookings',
+        [isAr ? 'القيمة' : 'Value']: reportsData.activeStudioBookings + reportsData.activeEqBookings + reportsData.activeSrvBookings
       }
     ]
 
@@ -1631,10 +1663,10 @@ export default function Admin() {
       [isAr ? 'رقم الحجز' : 'Booking ID']: b.id || '',
       [isAr ? 'اسم العميل' : 'Customer Name']: b.customer_name || '',
       [isAr ? 'البريد الإلكتروني' : 'Customer Email']: b.customer_email || '',
-      [isAr ? 'الاستوديو' : 'Studio Name']: isAr ? b.studio_name_ar : b.studio_name || '',
+      [isAr ? 'الاستوديو' : 'Studio Name']: resolveStudioDisplayName(b.studio_id, b.studio_name, b.studio_name_ar, studiosMap, isAr ? 'ar' : 'en'),
       [isAr ? 'التاريخ' : 'Date']: b.booking_date || '',
       [isAr ? 'الأوقات' : 'Time Slots']: (b.time_slots || []).join(', '),
-      [isAr ? 'المبلغ الإجمالي' : 'Total Price']: b.total_price || 0,
+      [isAr ? 'المبلغ الإجمالي' : 'Total Price']: `${b.total_price || 0} ${unit}`,
       [isAr ? 'الحالة' : 'Status']: b.status || ''
     }))
 
@@ -1648,24 +1680,28 @@ export default function Admin() {
       [isAr ? 'تاريخ الانتهاء' : 'End Date']: eb.end_date || '',
       [isAr ? 'وقت البدء' : 'Start Time']: eb.start_time || '',
       [isAr ? 'وقت الانتهاء' : 'End Time']: eb.end_time || '',
-      [isAr ? 'المبلغ الإجمالي' : 'Total Price']: eb.total_price || 0,
+      [isAr ? 'المبلغ الإجمالي' : 'Total Price']: `${eb.total_price || 0} ${unit}`,
       [isAr ? 'الحالة' : 'Status']: eb.status || ''
     }))
 
-    // Create Sheets
+    // 4. Service Bookings Sheet Data
+    const srvRows = serviceBookings.map(sb => ({
+      [isAr ? 'رقم الحجز' : 'Booking ID']: sb.id || '',
+      [isAr ? 'اسم العميل' : 'Customer Name']: sb.customer_name || '',
+      [isAr ? 'البريد الإلكتروني' : 'Customer Email']: sb.customer_email || '',
+      [isAr ? 'الخدمة' : 'Service']: isAr ? (sb.service_title_ar || sb.service_title) : sb.service_title,
+      [isAr ? 'التاريخ' : 'Date']: sb.booking_date || '',
+      [isAr ? 'الفترة' : 'Time Slot']: sb.time_slot || '',
+      [isAr ? 'المبلغ الإجمالي' : 'Total Price']: `${sb.total_price || 0} ${unit}`,
+      [isAr ? 'الحالة' : 'Status']: sb.status || ''
+    }))
+
     const wb = XLSX.utils.book_new()
-    
-    const summaryWS = XLSX.utils.json_to_sheet(summaryData)
-    const studioWS = XLSX.utils.json_to_sheet(studioRows)
-    const eqWS = XLSX.utils.json_to_sheet(eqRows)
-
-    // Append sheets to workbook
-    XLSX.utils.book_append_sheet(wb, summaryWS, isAr ? 'الملخص' : 'Summary')
-    XLSX.utils.book_append_sheet(wb, studioWS, isAr ? 'حجوزات الاستوديو' : 'Studio Bookings')
-    XLSX.utils.book_append_sheet(wb, eqWS, isAr ? 'حجوزات المعدات' : 'Equipment Bookings')
-
-    // Write file
-    XLSX.writeFile(wb, `Lumiere_Report_${new Date().toISOString().slice(0, 10)}.xlsx`)
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(summaryData), isAr ? 'الملخص' : 'Summary')
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(studioRows), isAr ? 'حجوزات الاستوديو' : 'Studio Bookings')
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(eqRows), isAr ? 'حجوزات المعدات' : 'Equipment Bookings')
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(srvRows), isAr ? 'حجوزات الخدمات' : 'Service Bookings')
+    XLSX.writeFile(wb, `Lumira_Report_${new Date().toISOString().slice(0, 10)}.xlsx`)
   }
 
   // Individual export reports for Bookings, Customers, Payments
@@ -1765,7 +1801,7 @@ export default function Admin() {
         XLSX.utils.book_append_sheet(wb, ws, isAr ? 'حجوزات الاستوديو' : 'Studio Bookings')
         XLSX.writeFile(wb, `Studio_Bookings_Report_${filterMonth}_${filterYear}.xlsx`)
 
-      } else {
+      } else if (bookingSubTab === 'equipment') {
         // Export Equipment Bookings Report
         const dataToExport = filteredEquipmentBookings.map(eb => ({
           [isAr ? 'رقم الحجز' : 'Booking ID']: eb.id ? (eb.id.startsWith('EQ-') ? eb.id : `EQ-${eb.id.substring(0, 8).toUpperCase()}`) : '',
@@ -1794,6 +1830,30 @@ export default function Admin() {
         const wb = XLSX.utils.book_new()
         XLSX.utils.book_append_sheet(wb, ws, isAr ? 'حجوزات المعدات' : 'Equipment Bookings')
         XLSX.writeFile(wb, `Equipment_Bookings_Report_${filterMonth}_${filterYear}.xlsx`)
+      } else {
+        // Export Service Bookings Report
+        const dataToExport = filteredServiceBookings.map(sb => ({
+          [isAr ? 'رقم الحجز' : 'Booking ID']: sb.id ? (sb.id.startsWith('SRV-') ? sb.id : `SRV-${sb.id.substring(0, 8).toUpperCase()}`) : '',
+          [isAr ? 'العميل' : 'Customer']: sb.customer,
+          [isAr ? 'البريد الإلكتروني' : 'Email']: sb.email,
+          [isAr ? 'الخدمة' : 'Service']: sb.serviceTitle,
+          [isAr ? 'تاريخ الحجز' : 'Date']: sb.bookingDate,
+          [isAr ? 'الفترة' : 'Time Slot']: sb.timeSlot,
+          [isAr ? 'التكلفة الإجمالية' : 'Total Price']: isAr ? `${sb.revenue} ر.س` : `${sb.revenue} SAR`,
+          [isAr ? 'الحالة' : 'Status']: sb.status || 'Confirmed'
+        }))
+        const totalRevenue = filteredServiceBookings.reduce((sum, sb) => sum + (sb.revenue || 0), 0)
+        const summaryRows = [
+          {},
+          {
+            [isAr ? 'رقم الحجز' : 'Booking ID']: isAr ? 'إجمالي العائدات' : 'Total Revenue',
+            [isAr ? 'العميل' : 'Customer']: isAr ? `${totalRevenue} ر.س` : `${totalRevenue} SAR`
+          }
+        ]
+        const ws = XLSX.utils.json_to_sheet([...dataToExport, ...summaryRows])
+        const wb = XLSX.utils.book_new()
+        XLSX.utils.book_append_sheet(wb, ws, isAr ? 'حجوزات الخدمات' : 'Service Bookings')
+        XLSX.writeFile(wb, `Service_Bookings_Report_${filterMonth}_${filterYear}.xlsx`)
       }
     }
   }
@@ -1831,11 +1891,9 @@ export default function Admin() {
           className="bg-foreground/[0.03] border border-border rounded-full px-4 py-2 text-sm focus:outline-none focus:border-primary/50 text-foreground"
         >
           <option value="all">{isAr ? 'جميع السنوات' : 'All Years'}</option>
-          <option value="2024">2024</option>
-          <option value="2025">2025</option>
-          <option value="2026">2026</option>
-          <option value="2027">2027</option>
-          <option value="2028">2028</option>
+          {availableYears.map(yr => (
+            <option key={yr} value={yr}>{yr}</option>
+          ))}
         </select>
 
         {/* Export Button */}
@@ -1850,91 +1908,213 @@ export default function Admin() {
     )
   }
 
+  const adminNavTabs = [
+    { id: 'overview', label: t('admin.overview'), icon: LayoutDashboard },
+    { id: 'reports', label: language === 'ar' ? 'التقارير والإحصائيات' : 'Reports & Analytics', icon: BarChart2 },
+    { id: 'bookings', label: t('admin.bookings'), icon: CalendarIcon },
+    { id: 'studios', label: t('admin.studios'), icon: Video },
+    { id: 'equipment', label: language === 'ar' ? 'المعدات' : 'Equipment', icon: Camera },
+    { id: 'services', label: language === 'ar' ? 'الخدمات' : 'Services', icon: Sparkles },
+    { id: 'customers', label: t('admin.customers'), icon: Users },
+    { id: 'billing', label: t('admin.payments'), icon: CreditCard },
+    { id: 'coupons', label: t('admin.coupons'), icon: Ticket },
+    { id: 'reviews', label: language === 'ar' ? 'تقييمات العملاء' : 'Reviews', icon: Star },
+    { id: 'settings', label: language === 'ar' ? 'الإعدادات والبوابة' : 'Settings & SaaS', icon: Settings },
+  ]
+
+  const momLabel = chartSummary.momChangePct === null
+    ? (language === 'ar' ? 'لا توجد مقارنة للشهر السابق' : 'No prior month baseline')
+    : `${chartSummary.momChangePct >= 0 ? '+' : ''}${chartSummary.momChangePct}% ${language === 'ar' ? 'مقارنة بالشهر الماضي' : 'vs last month'}`
 
   return (
     <ProtectedRoute requireAdmin={true}>
-      <div className="pt-28 pb-32 min-h-screen bg-background">
-      <div className="container mx-auto px-6">
-        <div className="flex flex-col lg:flex-row gap-12">
-          {/* Sidebar */}
-          <div className="w-full lg:w-64 space-y-2">
-            {[
-              { id: 'overview', label: t('admin.overview'), icon: LayoutDashboard },
-              { id: 'reports', label: language === 'ar' ? 'التقارير والإحصائيات' : 'Reports & Analytics', icon: BarChart2 },
-              { id: 'bookings', label: t('admin.bookings'), icon: CalendarIcon },
-              { id: 'studios', label: t('admin.studios'), icon: Video },
-              { id: 'equipment', label: language === 'ar' ? 'المعدات' : 'Equipment', icon: Camera },
-              { id: 'services', label: language === 'ar' ? 'الخدمات' : 'Services', icon: Sparkles },
-              { id: 'customers', label: t('admin.customers'), icon: Users },
-              { id: 'billing', label: t('admin.payments'), icon: CreditCard },
-              { id: 'coupons', label: t('admin.coupons'), icon: Ticket }
-            ].map((tab) => {
-              const Icon = tab.icon
-              return (
-                <button
-                  key={tab.id}
-                  onClick={() => setActiveTab(tab.id)}
-                  className={`w-full flex items-center gap-3 px-5 py-4 rounded-xl font-medium transition-all cursor-pointer ${
-                    language === 'ar' ? 'text-right' : 'text-left'
-                  } ${
-                    activeTab === tab.id 
-                      ? 'bg-primary text-white shadow-[0_0_30px_rgba(177,18,38,0.2)]' 
-                      : 'text-muted-foreground hover:bg-foreground/5 hover:text-foreground'
-                  }`}
-                >
-                  <Icon className="w-5 h-5 shrink-0" />
-                  <span>{tab.label}</span>
-                </button>
-              )
-            })}
+      <div className="min-h-screen bg-background pb-24">
+        {/* Dedicated Admin Chrome Header */}
+        <header className="sticky top-0 z-40 border-b border-border bg-background/85 backdrop-blur-xl">
+          <div className="container mx-auto px-4 md:px-6 h-16 flex items-center justify-between gap-4">
+            <div className="flex items-center gap-3">
+              <div className="w-9 h-9 rounded-xl bg-primary/15 border border-primary/25 flex items-center justify-center text-primary font-cinematic font-bold">
+                L
+              </div>
+              <div>
+                <p className="text-sm font-cinematic font-bold text-foreground leading-tight">
+                  {language === 'ar' ? 'لوحة تحكم لوميرا' : 'Lumira Control Center'}
+                </p>
+                <p className="text-[11px] text-muted-foreground hidden sm:block">
+                  {user?.email || (language === 'ar' ? 'مسؤول النظام' : 'Workspace Admin')}
+                </p>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2">
+              <Link
+                href="/"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold border border-border hover:bg-foreground/5 text-foreground transition-colors"
+              >
+                <Home className="w-3.5 h-3.5" />
+                <span className="hidden sm:inline">{language === 'ar' ? 'عرض الموقع' : 'View Site'}</span>
+              </Link>
+              <button
+                type="button"
+                onClick={() => setLanguage(language === 'ar' ? 'en' : 'ar')}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold border border-border hover:bg-foreground/5 text-foreground cursor-pointer transition-colors"
+                title="Switch Language"
+              >
+                <Globe className="w-3.5 h-3.5" />
+                <span>{language === 'ar' ? 'EN' : 'AR'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}
+                className="p-2 rounded-full border border-border hover:bg-foreground/5 text-foreground cursor-pointer transition-colors"
+                title="Toggle Theme"
+              >
+                {theme === 'dark' ? <Sun className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5" />}
+              </button>
+              <button
+                type="button"
+                onClick={() => logout()}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold bg-rose-500/10 text-rose-500 border border-rose-500/20 hover:bg-rose-500 hover:text-white cursor-pointer transition-colors"
+              >
+                <LogOut className="w-3.5 h-3.5" />
+                <span className="hidden sm:inline">{language === 'ar' ? 'تسجيل الخروج' : 'Logout'}</span>
+              </button>
+            </div>
           </div>
 
-          {/* Main Content */}
-          <div className="flex-grow space-y-12">
-            {activeTab === 'overview' && (
+          {/* Mobile Horizontal Tab Bar */}
+          <div className="lg:hidden border-t border-border/60 overflow-x-auto no-scrollbar">
+            <div className="flex items-center gap-2 px-4 py-2.5 min-w-max">
+              {adminNavTabs.map((tab) => {
+                const Icon = tab.icon
+                return (
+                  <button
+                    key={tab.id}
+                    onClick={() => setActiveTab(tab.id)}
+                    className={`flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-semibold whitespace-nowrap cursor-pointer transition-colors ${
+                      activeTab === tab.id
+                        ? 'bg-primary text-white shadow-sm'
+                        : 'bg-foreground/[0.04] text-muted-foreground hover:text-foreground'
+                    }`}
+                  >
+                    <Icon className="w-3.5 h-3.5 shrink-0" />
+                    <span>{tab.label}</span>
+                  </button>
+                )
+              })}
+            </div>
+          </div>
+        </header>
+
+        <div className="container mx-auto px-4 md:px-6 pt-8">
+          <div className="flex flex-col lg:flex-row gap-8 lg:gap-10">
+            {/* Desktop Fixed-Width Sidebar */}
+            <aside className="hidden lg:block w-64 shrink-0">
+              <div className="sticky top-24 space-y-1.5">
+                {adminNavTabs.map((tab) => {
+                  const Icon = tab.icon
+                  return (
+                    <button
+                      key={tab.id}
+                      onClick={() => setActiveTab(tab.id)}
+                      className={`w-full flex items-center gap-3 px-4 py-3.5 rounded-xl font-medium transition-all cursor-pointer whitespace-nowrap ${
+                        language === 'ar' ? 'text-right' : 'text-left'
+                      } ${
+                        activeTab === tab.id 
+                          ? 'bg-primary text-white shadow-[0_0_24px_rgba(177,18,38,0.2)]' 
+                          : 'text-muted-foreground hover:bg-foreground/5 hover:text-foreground'
+                      }`}
+                    >
+                      <Icon className="w-4 h-4 shrink-0" />
+                      <span className="text-sm">{tab.label}</span>
+                    </button>
+                  )
+                })}
+              </div>
+            </aside>
+
+            {/* Main Content */}
+            <div className="flex-1 min-w-0 space-y-10">
+            {isDataLoading && (
+              <div className="grid grid-cols-2 lg:grid-cols-4 gap-6 animate-pulse">
+                {[0, 1, 2, 3].map((i) => (
+                  <div key={i} className="glass-card p-6 rounded-2xl space-y-3">
+                    <div className="h-3 w-24 bg-foreground/10 rounded" />
+                    <div className="h-8 w-32 bg-foreground/15 rounded" />
+                    <div className="h-3 w-20 bg-foreground/10 rounded" />
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {activeTab === 'overview' && !isDataLoading && (
               <motion.div
-                initial={{ opacity: 0, y: 10 }}
+                initial={{ opacity: 0, y: 6 }}
                 animate={{ opacity: 1, y: 0 }}
+                transition={{ duration: 0.15 }}
                 className="space-y-10"
               >
                 {/* Stats Grid */}
-                <div className="grid grid-cols-2 lg:grid-cols-4 gap-6">
+                <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 md:gap-6">
                   {[
-                    { label: t('admin.totalRevenue'), value: ANALYTICS.revenue, change: "+14.2% vs last month" },
-                    { label: t('admin.bookings'), value: ANALYTICS.bookings, change: "+8.3% vs last month" },
-                    { label: t('admin.avgUtilization'), value: ANALYTICS.utilization, change: "+2.1% vs last month" },
-                    { label: t('admin.activeCustomers'), value: ANALYTICS.customers, change: "+12.5% vs last month" }
+                    {
+                      label: t('admin.totalRevenue'),
+                      value: ANALYTICS.revenue,
+                      sub: language === 'ar'
+                        ? `مؤكد: ${ANALYTICS.confirmedRevenue} | معلق: ${ANALYTICS.pendingRevenue}`
+                        : `Confirmed: ${ANALYTICS.confirmedRevenue} | Pending: ${ANALYTICS.pendingRevenue}`,
+                    },
+                    { label: t('admin.bookings'), value: ANALYTICS.bookings, sub: momLabel },
+                    { label: t('admin.avgUtilization'), value: ANALYTICS.utilization, sub: language === 'ar' ? 'نسبة الإشغال الفعلي لهذا الشهر' : 'Actual monthly slot occupancy' },
+                    { label: t('admin.activeCustomers'), value: ANALYTICS.customers, sub: language === 'ar' ? 'إجمالي العملاء الفعليين' : 'Unique active customers' }
                   ].map((stat, idx) => (
-                    <div key={idx} className="glass-card p-6 rounded-2xl relative overflow-hidden">
+                    <div key={idx} className="glass-card p-5 md:p-6 rounded-2xl relative overflow-hidden">
                       <div className="absolute top-0 right-0 w-24 h-24 bg-primary-glow/10 rounded-full blur-3xl pointer-events-none" />
                       <span className="text-xs text-muted-foreground uppercase tracking-wider block mb-2">{stat.label}</span>
-                      <span className="text-3xl font-cinematic font-bold block mb-1 text-foreground">{stat.value}</span>
-                      <span className="text-xs text-green-400 font-medium">{stat.change}</span>
+                      <span className="text-2xl md:text-3xl font-cinematic font-bold block mb-1 text-foreground">{stat.value}</span>
+                      <span className="text-[11px] text-muted-foreground font-medium block">{stat.sub}</span>
                     </div>
                   ))}
                 </div>
 
-                {/* Simulated Revenue Chart */}
-                <div className="glass-card p-8 rounded-3xl space-y-6">
-                  <div className="flex justify-between items-center">
-                    <h3 className="text-xl font-bold font-cinematic">{t('admin.revenueStream')}</h3>
-                    <span className="text-xs text-muted-foreground">{t('admin.updatedHourly')}</span>
+                {/* Dynamic Revenue Chart */}
+                <div className="glass-card p-6 md:p-8 rounded-3xl space-y-6">
+                  <div className="flex justify-between items-center flex-wrap gap-2">
+                    <div>
+                      <h3 className="text-xl font-bold font-cinematic">{t('admin.revenueStream')}</h3>
+                      <p className="text-xs text-muted-foreground mt-0.5">
+                        {language === 'ar' ? 'إجمالي الإيرادات الفعلية لآخر 6 أشهر (استوديوهات + معدات + خدمات)' : 'Actual combined revenue over last 6 months (studios + equipment + services)'}
+                      </p>
+                    </div>
+                    <span className="text-xs font-semibold text-primary bg-primary/10 px-3 py-1 rounded-full">
+                      {momLabel}
+                    </span>
                   </div>
                   
-                  <div className="h-64 w-full flex items-end justify-between gap-4 pt-10 relative">
-                    <div className={`absolute top-10 border-t border-foreground/5 text-[10px] text-muted-foreground pt-1 ${language === 'ar' ? 'right-0 left-0' : 'left-0 right-0'}`}>15k ﷼</div>
-                    <div className={`absolute top-28 border-t border-foreground/5 text-[10px] text-muted-foreground pt-1 ${language === 'ar' ? 'right-0 left-0' : 'left-0 right-0'}`}>10k ﷼</div>
-                    <div className={`absolute top-44 border-t border-foreground/5 text-[10px] text-muted-foreground pt-1 ${language === 'ar' ? 'right-0 left-0' : 'left-0 right-0'}`}>5k ﷼</div>
+                  <div className="h-64 w-full flex items-end justify-between gap-3 md:gap-5 pt-10 relative">
+                    <div className={`absolute top-8 border-t border-foreground/5 text-[10px] text-muted-foreground pt-1 ${language === 'ar' ? 'right-0 left-0' : 'left-0 right-0'}`}>{chartSummary.yMax.toLocaleString()} {language === 'ar' ? 'ر.س' : 'SAR'}</div>
+                    <div className={`absolute top-24 border-t border-foreground/5 text-[10px] text-muted-foreground pt-1 ${language === 'ar' ? 'right-0 left-0' : 'left-0 right-0'}`}>{chartSummary.yMid.toLocaleString()} {language === 'ar' ? 'ر.س' : 'SAR'}</div>
+                    <div className={`absolute top-40 border-t border-foreground/5 text-[10px] text-muted-foreground pt-1 ${language === 'ar' ? 'right-0 left-0' : 'left-0 right-0'}`}>{chartSummary.yLow.toLocaleString()} {language === 'ar' ? 'ر.س' : 'SAR'}</div>
                     
                     {chartData.map((data, idx) => (
-                      <div key={idx} className="flex-1 flex flex-col items-center gap-3 z-10">
-                        <div className="w-full bg-foreground/5 rounded-t-lg relative overflow-hidden group h-40 flex items-end">
+                      <div
+                        key={idx}
+                        onMouseEnter={() => setHoveredChartIdx(idx)}
+                        onMouseLeave={() => setHoveredChartIdx(null)}
+                        className="flex-1 flex flex-col items-center gap-3 z-10 relative"
+                      >
+                        {hoveredChartIdx === idx && (
+                          <div className="absolute -top-8 bg-foreground text-background text-[11px] font-bold px-2.5 py-1 rounded-lg shadow-lg whitespace-nowrap z-20">
+                            {data.amount.toLocaleString()} {language === 'ar' ? 'ر.س' : 'SAR'}
+                          </div>
+                        )}
+                        <div className="w-full bg-foreground/5 rounded-t-lg relative overflow-hidden group h-40 flex items-end cursor-pointer">
                           <div 
-                            className="w-full bg-gradient-to-t from-primary-velvet to-primary group-hover:to-primary-accent transition-all duration-1000 ease-out" 
+                            className="w-full bg-gradient-to-t from-primary-velvet to-primary group-hover:to-primary-accent transition-all duration-500 ease-out" 
                             style={{ height: `${data.pct}%` }} 
                           />
                         </div>
-                        <span className="text-xs text-muted-foreground">{data.month}</span>
+                        <span className="text-xs text-muted-foreground font-medium">{data.month}</span>
                       </div>
                     ))}
                   </div>
@@ -1978,27 +2158,55 @@ export default function Admin() {
                               </div>
                             </td>
                             <td className="py-4 font-bold text-foreground align-middle whitespace-nowrap">
-                              <div className="flex items-center gap-1">
+                              <div className="flex items-center gap-1.5">
                                 <span>{booking.revenue ? Number(booking.revenue).toLocaleString() : '0'}</span>
                                 <SarSymbol className="h-4 w-auto dark:invert shrink-0" />
+                                {Number(booking.revenue || 0) <= 0 && (
+                                  <span className="inline-flex items-center gap-1 text-[10px] font-bold text-amber-500 bg-amber-500/10 border border-amber-500/20 px-1.5 py-0.5 rounded" title={language === 'ar' ? 'قيمة صفرية — يرجى المراجعة' : 'Zero-amount booking'}>
+                                    <AlertTriangle className="w-3 h-3" />
+                                  </span>
+                                )}
                               </div>
                             </td>
                             <td className="py-4 text-right">
-                              <select
-                                value={booking.status?.toLowerCase().includes('pend') ? 'Pending' : booking.status}
-                                onChange={(e) => handleUpdateBookingStatus(booking.id, e.target.value)}
-                                className={`px-2.5 py-1 rounded-full text-xs font-semibold border bg-transparent hover:bg-foreground/[0.03] focus:outline-none transition-colors cursor-pointer ${
-                                  (booking.status || '').toLowerCase().includes('confirm') ? 'text-green-400 border-green-400/20 bg-green-400/10' :
-                                  (booking.status || '').toLowerCase().includes('complete') ? 'text-blue-400 border-blue-400/20 bg-blue-400/10' :
-                                  (booking.status || '').toLowerCase().includes('cancel') ? 'text-rose-400 border-rose-400/20 bg-rose-400/10' :
-                                  'text-yellow-400 border-yellow-400/20 bg-yellow-400/10'
-                                }`}
-                              >
-                                <option value="Pending" className="bg-[#18181b] text-yellow-400">{language === 'ar' ? 'قيد الانتظار' : 'Pending'}</option>
-                                <option value="Confirmed" className="bg-[#18181b] text-green-400">{language === 'ar' ? 'مؤكد' : 'Confirmed'}</option>
-                                <option value="Completed" className="bg-[#18181b] text-blue-400">{language === 'ar' ? 'مكتمل' : 'Completed'}</option>
-                                <option value="Cancelled" className="bg-[#18181b] text-rose-400">{language === 'ar' ? 'ملغي' : 'Cancelled'}</option>
-                              </select>
+                              <div className="inline-flex items-center gap-2">
+                                <button
+                                  type="button"
+                                  onClick={() => setDetailBooking({
+                                    id: booking.id,
+                                    kind: 'studio',
+                                    title: booking.studio,
+                                    customerName: booking.customer,
+                                    customerPhone: booking.customerPhone,
+                                    customerEmail: booking.email,
+                                    bookingDate: booking.bookingDate,
+                                    timeDetails: booking.timeSlots?.length ? `${booking.timeSlots[0]} - ${getSlotEndTime(booking.timeSlots[booking.timeSlots.length - 1])}` : undefined,
+                                    paymentMethod: booking.paymentMethod,
+                                    totalPrice: Number(booking.revenue || 0),
+                                    status: booking.status || 'Pending',
+                                    guests: booking.guests,
+                                  })}
+                                  className="p-1.5 rounded-lg border border-border hover:bg-foreground/5 text-muted-foreground hover:text-foreground cursor-pointer transition-colors"
+                                  title={language === 'ar' ? 'التفاصيل والفاتورة' : 'Details & Invoice'}
+                                >
+                                  <Eye className="w-3.5 h-3.5" />
+                                </button>
+                                <select
+                                  value={booking.status?.toLowerCase().includes('pend') ? 'Pending' : booking.status}
+                                  onChange={(e) => handleUpdateBookingStatus(booking.id, e.target.value)}
+                                  className={`px-2.5 py-1 rounded-full text-xs font-semibold border bg-transparent hover:bg-foreground/[0.03] focus:outline-none transition-colors cursor-pointer ${
+                                    (booking.status || '').toLowerCase().includes('confirm') ? 'text-green-400 border-green-400/20 bg-green-400/10' :
+                                    (booking.status || '').toLowerCase().includes('complete') ? 'text-blue-400 border-blue-400/20 bg-blue-400/10' :
+                                    (booking.status || '').toLowerCase().includes('cancel') ? 'text-rose-400 border-rose-400/20 bg-rose-400/10' :
+                                    'text-yellow-400 border-yellow-400/20 bg-yellow-400/10'
+                                  }`}
+                                >
+                                  <option value="Pending" className="bg-[#18181b] text-yellow-400">{language === 'ar' ? 'قيد الانتظار' : 'Pending'}</option>
+                                  <option value="Confirmed" className="bg-[#18181b] text-green-400">{language === 'ar' ? 'مؤكد' : 'Confirmed'}</option>
+                                  <option value="Completed" className="bg-[#18181b] text-blue-400">{language === 'ar' ? 'مكتمل' : 'Completed'}</option>
+                                  <option value="Cancelled" className="bg-[#18181b] text-rose-400">{language === 'ar' ? 'ملغي' : 'Cancelled'}</option>
+                                </select>
+                              </div>
                             </td>
                           </tr>
                         ))}
@@ -2018,6 +2226,14 @@ export default function Admin() {
                 <div className="flex justify-between items-center gap-4 flex-wrap">
                   <h2 className="text-3xl font-cinematic font-bold">{t('admin.bookings')}</h2>
                   <div className="flex items-center gap-3 flex-wrap">
+                    <button
+                      type="button"
+                      onClick={() => setIsManualBookingOpen(true)}
+                      className="bg-emerald-600 hover:bg-emerald-700 text-white rounded-full px-4 py-2 text-xs md:text-sm font-semibold flex items-center gap-1.5 cursor-pointer transition-colors shadow-sm"
+                    >
+                      <Plus className="w-4 h-4" />
+                      <span>{language === 'ar' ? 'حجز يدوي جديد' : 'New Booking'}</span>
+                    </button>
                     <div className="relative">
                       <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
                       <input 
@@ -2095,27 +2311,55 @@ export default function Admin() {
                               </div>
                             </td>
                             <td className="py-4 px-4 font-bold text-foreground align-middle whitespace-nowrap">
-                              <div className="flex items-center gap-1">
+                              <div className="flex items-center gap-1.5">
                                 <span>{booking.revenue ? Number(booking.revenue).toLocaleString() : '0'}</span>
                                 <SarSymbol className="h-4 w-auto dark:invert shrink-0" />
+                                {Number(booking.revenue || 0) <= 0 && (
+                                  <span className="inline-flex items-center text-[10px] font-bold text-amber-500 bg-amber-500/10 border border-amber-500/20 px-1.5 py-0.5 rounded" title={language === 'ar' ? 'قيمة صفرية — يرجى المراجعة' : 'Zero-amount booking'}>
+                                    <AlertTriangle className="w-3 h-3" />
+                                  </span>
+                                )}
                               </div>
                             </td>
                             <td className="py-4 px-4">
-                              <select
-                                value={booking.status?.toLowerCase().includes('pend') ? 'Pending' : booking.status}
-                                onChange={(e) => handleUpdateBookingStatus(booking.id, e.target.value)}
-                                className={`px-2.5 py-1 rounded-full text-xs font-semibold border bg-transparent hover:bg-foreground/[0.03] focus:outline-none transition-colors cursor-pointer ${
-                                  (booking.status || '').toLowerCase().includes('confirm') ? 'text-green-400 border-green-400/20 bg-green-400/10' :
-                                  (booking.status || '').toLowerCase().includes('complete') ? 'text-blue-400 border-blue-400/20 bg-blue-400/10' :
-                                  (booking.status || '').toLowerCase().includes('cancel') ? 'text-rose-400 border-rose-400/20 bg-rose-400/10' :
-                                  'text-yellow-400 border-yellow-400/20 bg-yellow-400/10'
-                                }`}
-                              >
-                                <option value="Pending" className="bg-[#18181b] text-yellow-400">{language === 'ar' ? 'قيد الانتظار' : 'Pending'}</option>
-                                <option value="Confirmed" className="bg-[#18181b] text-green-400">{language === 'ar' ? 'مؤكد' : 'Confirmed'}</option>
-                                <option value="Completed" className="bg-[#18181b] text-blue-400">{language === 'ar' ? 'مكتمل' : 'Completed'}</option>
-                                <option value="Cancelled" className="bg-[#18181b] text-rose-400">{language === 'ar' ? 'ملغي' : 'Cancelled'}</option>
-                              </select>
+                              <div className="inline-flex items-center gap-2">
+                                <button
+                                  type="button"
+                                  onClick={() => setDetailBooking({
+                                    id: booking.id,
+                                    kind: 'studio',
+                                    title: booking.studio,
+                                    customerName: booking.customer,
+                                    customerPhone: booking.customerPhone,
+                                    customerEmail: booking.email,
+                                    bookingDate: booking.bookingDate,
+                                    timeDetails: booking.timeSlots?.length ? `${booking.timeSlots[0]} - ${getSlotEndTime(booking.timeSlots[booking.timeSlots.length - 1])}` : undefined,
+                                    paymentMethod: booking.paymentMethod,
+                                    totalPrice: Number(booking.revenue || 0),
+                                    status: booking.status || 'Pending',
+                                    guests: booking.guests,
+                                  })}
+                                  className="p-1.5 rounded-lg border border-border hover:bg-foreground/5 text-muted-foreground hover:text-foreground cursor-pointer transition-colors"
+                                  title={language === 'ar' ? 'التفاصيل والفاتورة' : 'Details & Invoice'}
+                                >
+                                  <Eye className="w-3.5 h-3.5" />
+                                </button>
+                                <select
+                                  value={booking.status?.toLowerCase().includes('pend') ? 'Pending' : booking.status}
+                                  onChange={(e) => handleUpdateBookingStatus(booking.id, e.target.value)}
+                                  className={`px-2.5 py-1 rounded-full text-xs font-semibold border bg-transparent hover:bg-foreground/[0.03] focus:outline-none transition-colors cursor-pointer ${
+                                    (booking.status || '').toLowerCase().includes('confirm') ? 'text-green-400 border-green-400/20 bg-green-400/10' :
+                                    (booking.status || '').toLowerCase().includes('complete') ? 'text-blue-400 border-blue-400/20 bg-blue-400/10' :
+                                    (booking.status || '').toLowerCase().includes('cancel') ? 'text-rose-400 border-rose-400/20 bg-rose-400/10' :
+                                    'text-yellow-400 border-yellow-400/20 bg-yellow-400/10'
+                                  }`}
+                                >
+                                  <option value="Pending" className="bg-[#18181b] text-yellow-400">{language === 'ar' ? 'قيد الانتظار' : 'Pending'}</option>
+                                  <option value="Confirmed" className="bg-[#18181b] text-green-400">{language === 'ar' ? 'مؤكد' : 'Confirmed'}</option>
+                                  <option value="Completed" className="bg-[#18181b] text-blue-400">{language === 'ar' ? 'مكتمل' : 'Completed'}</option>
+                                  <option value="Cancelled" className="bg-[#18181b] text-rose-400">{language === 'ar' ? 'ملغي' : 'Cancelled'}</option>
+                                </select>
+                              </div>
                             </td>
                           </tr>
                         ))}
@@ -2212,29 +2456,56 @@ export default function Admin() {
                               
                               {/* Total Revenue */}
                               <td className="py-4 px-4 font-bold text-foreground align-middle whitespace-nowrap">
-                                <div className="flex items-center gap-1">
+                                <div className="flex items-center gap-1.5">
                                   <span>{booking.revenue ? Number(booking.revenue).toLocaleString() : '0'}</span>
                                   <SarSymbol className="h-4 w-auto dark:invert shrink-0" />
+                                  {Number(booking.revenue || 0) <= 0 && (
+                                    <span className="inline-flex items-center text-[10px] font-bold text-amber-500 bg-amber-500/10 border border-amber-500/20 px-1.5 py-0.5 rounded" title={language === 'ar' ? 'حجز بقيمة 0 ر.س — يرجى المراجعة' : 'Zero-amount booking'}>
+                                      <AlertTriangle className="w-3 h-3" />
+                                    </span>
+                                  )}
                                 </div>
                               </td>
                               
                               {/* Status */}
                               <td className="py-4 px-4">
-                                <select
-                                  value={booking.status?.toLowerCase().includes('pend') ? 'Pending' : booking.status}
-                                  onChange={(e) => handleUpdateEquipmentBookingStatus(booking.id, e.target.value)}
-                                  className={`px-2.5 py-1 rounded-full text-xs font-semibold border bg-transparent hover:bg-foreground/[0.03] focus:outline-none transition-colors cursor-pointer ${
-                                    (booking.status || '').toLowerCase().includes('confirm') ? 'text-green-400 border-green-400/20 bg-green-400/10' :
-                                    (booking.status || '').toLowerCase().includes('complete') ? 'text-blue-400 border-blue-400/20 bg-blue-400/10' :
-                                    (booking.status || '').toLowerCase().includes('cancel') ? 'text-rose-400 border-rose-400/20 bg-rose-400/10' :
-                                    'text-yellow-400 border-yellow-400/20 bg-yellow-400/10'
-                                  }`}
-                                >
+                                <div className="inline-flex items-center gap-2">
+                                  <button
+                                    type="button"
+                                    onClick={() => setDetailBooking({
+                                      id: booking.id,
+                                      kind: 'equipment',
+                                      title: booking.equipment,
+                                      customerName,
+                                      customerPhone,
+                                      customerEmail: booking.email,
+                                      bookingDate: booking.bookingDate,
+                                      endDate: booking.endDate,
+                                      timeDetails: booking.startTime && booking.endTime ? `${booking.startTime} - ${booking.endTime}` : undefined,
+                                      totalPrice: Number(booking.revenue || 0),
+                                      status: booking.status || 'Confirmed',
+                                    })}
+                                    className="p-1.5 rounded-lg border border-border hover:bg-foreground/5 text-muted-foreground hover:text-foreground cursor-pointer transition-colors"
+                                    title={language === 'ar' ? 'التفاصيل والفاتورة' : 'Details & Invoice'}
+                                  >
+                                    <Eye className="w-3.5 h-3.5" />
+                                  </button>
+                                  <select
+                                    value={booking.status?.toLowerCase().includes('pend') ? 'Pending' : booking.status}
+                                    onChange={(e) => handleUpdateEquipmentBookingStatus(booking.id, e.target.value)}
+                                    className={`px-2.5 py-1 rounded-full text-xs font-semibold border bg-transparent hover:bg-foreground/[0.03] focus:outline-none transition-colors cursor-pointer ${
+                                      (booking.status || '').toLowerCase().includes('confirm') ? 'text-green-400 border-green-400/20 bg-green-400/10' :
+                                      (booking.status || '').toLowerCase().includes('complete') ? 'text-blue-400 border-blue-400/20 bg-blue-400/10' :
+                                      (booking.status || '').toLowerCase().includes('cancel') ? 'text-rose-400 border-rose-400/20 bg-rose-400/10' :
+                                      'text-yellow-400 border-yellow-400/20 bg-yellow-400/10'
+                                    }`}
+                                  >
                                   <option value="Pending" className="bg-[#18181b] text-yellow-400">{language === 'ar' ? 'قيد الانتظار' : 'Pending'}</option>
                                   <option value="Confirmed" className="bg-[#18181b] text-green-400">{language === 'ar' ? 'مؤكد' : 'Confirmed'}</option>
                                   <option value="Completed" className="bg-[#18181b] text-blue-400">{language === 'ar' ? 'مكتمل' : 'Completed'}</option>
                                   <option value="Cancelled" className="bg-[#18181b] text-rose-400">{language === 'ar' ? 'ملغي' : 'Cancelled'}</option>
                                 </select>
+                                </div>
                               </td>
                             </tr>
                           )
@@ -2313,29 +2584,55 @@ export default function Admin() {
                               </td>
                               
                               <td className="py-4 px-4 font-bold text-foreground align-middle whitespace-nowrap">
-                                <div className="flex items-center gap-1">
+                                <div className="flex items-center gap-1.5">
                                   <span>{booking.revenue ? Number(booking.revenue).toLocaleString() : '0'}</span>
                                   <SarSymbol className="h-4 w-auto dark:invert shrink-0" />
+                                  {Number(booking.revenue || 0) <= 0 && (
+                                    <span className="inline-flex items-center text-[10px] font-bold text-amber-500 bg-amber-500/10 border border-amber-500/20 px-1.5 py-0.5 rounded">
+                                      <AlertTriangle className="w-3 h-3" />
+                                    </span>
+                                  )}
                                 </div>
                               </td>
                               
                               {/* Status */}
                               <td className="py-4 px-4 align-middle">
-                                <select
-                                  value={booking.status?.toLowerCase().includes('pend') ? 'Pending' : booking.status}
-                                  onChange={(e) => handleUpdateServiceBookingStatus(booking.id, e.target.value)}
-                                  className={`px-2.5 py-1 rounded-full text-xs font-semibold border bg-transparent hover:bg-foreground/[0.03] focus:outline-none transition-colors cursor-pointer ${
-                                    (booking.status || '').toLowerCase().includes('confirm') ? 'text-green-400 border-green-400/20 bg-green-400/10' :
-                                    (booking.status || '').toLowerCase().includes('complete') ? 'text-blue-400 border-blue-400/20 bg-blue-400/10' :
-                                    (booking.status || '').toLowerCase().includes('cancel') ? 'text-rose-400 border-rose-400/20 bg-rose-400/10' :
-                                    'text-yellow-400 border-yellow-400/20 bg-yellow-400/10'
-                                  }`}
-                                >
+                                <div className="inline-flex items-center gap-2">
+                                  <button
+                                    type="button"
+                                    onClick={() => setDetailBooking({
+                                      id: booking.id,
+                                      kind: 'service',
+                                      title: booking.serviceTitle || (language === 'ar' ? 'خدمة' : 'Service'),
+                                      customerName,
+                                      customerPhone,
+                                      customerEmail: booking.email,
+                                      bookingDate: booking.bookingDate,
+                                      timeDetails: booking.timeSlot || undefined,
+                                      totalPrice: Number(booking.revenue || 0),
+                                      status: booking.status || 'Confirmed',
+                                    })}
+                                    className="p-1.5 rounded-lg border border-border hover:bg-foreground/5 text-muted-foreground hover:text-foreground cursor-pointer transition-colors"
+                                    title={language === 'ar' ? 'التفاصيل والفاتورة' : 'Details & Invoice'}
+                                  >
+                                    <Eye className="w-3.5 h-3.5" />
+                                  </button>
+                                  <select
+                                    value={booking.status?.toLowerCase().includes('pend') ? 'Pending' : booking.status}
+                                    onChange={(e) => handleUpdateServiceBookingStatus(booking.id, e.target.value)}
+                                    className={`px-2.5 py-1 rounded-full text-xs font-semibold border bg-transparent hover:bg-foreground/[0.03] focus:outline-none transition-colors cursor-pointer ${
+                                      (booking.status || '').toLowerCase().includes('confirm') ? 'text-green-400 border-green-400/20 bg-green-400/10' :
+                                      (booking.status || '').toLowerCase().includes('complete') ? 'text-blue-400 border-blue-400/20 bg-blue-400/10' :
+                                      (booking.status || '').toLowerCase().includes('cancel') ? 'text-rose-400 border-rose-400/20 bg-rose-400/10' :
+                                      'text-yellow-400 border-yellow-400/20 bg-yellow-400/10'
+                                    }`}
+                                  >
                                   <option value="Pending" className="bg-[#18181b] text-yellow-400">{language === 'ar' ? 'قيد الانتظار' : 'Pending'}</option>
                                   <option value="Confirmed" className="bg-[#18181b] text-green-400">{language === 'ar' ? 'مؤكد' : 'Confirmed'}</option>
                                   <option value="Completed" className="bg-[#18181b] text-blue-400">{language === 'ar' ? 'مكتمل' : 'Completed'}</option>
                                   <option value="Cancelled" className="bg-[#18181b] text-rose-400">{language === 'ar' ? 'ملغي' : 'Cancelled'}</option>
                                 </select>
+                                </div>
                               </td>
                             </tr>
                           )
@@ -2452,7 +2749,11 @@ export default function Admin() {
                     </thead>
                     <tbody className="divide-y divide-border">
                       {filteredCustomers.map((cust) => (
-                        <tr key={cust.id} className="hover:bg-foreground/5 transition-colors">
+                        <tr
+                          key={cust.id}
+                          onClick={() => setSelectedCustomerEmail(cust.email)}
+                          className="hover:bg-foreground/5 transition-colors cursor-pointer"
+                        >
                           <td className="py-4 font-mono text-xs">{cust.id}</td>
                           <td className="py-4 font-semibold text-foreground">
                             <div className="flex items-center gap-2">
@@ -2465,10 +2766,10 @@ export default function Admin() {
                             </div>
                           </td>
                           <td className="py-4 text-muted-foreground">{cust.email}</td>
-                          <td className="py-4">{cust.phone}</td>
+                          <td className="py-4 font-mono text-xs" dir="ltr">{cust.phone}</td>
                           <td className="py-4 font-bold">{cust.bookings}</td>
                           <td className="py-4 text-muted-foreground">{cust.joined}</td>
-                          <td className="py-4 text-right">
+                          <td className="py-4 text-right" onClick={(e) => e.stopPropagation()}>
                             <button 
                               onClick={() => handleToggleCustomerStatus(cust.id)}
                               className={`px-3 py-1 rounded-full text-xs font-semibold cursor-pointer transition-colors ${
@@ -2577,7 +2878,7 @@ export default function Admin() {
                                pay.status === 'Pending' ? (language === 'ar' ? 'انتظار' : 'Pending') :
                                (language === 'ar' ? 'مسترد' : 'Refunded')}
                             </span>
-                            {pay.status !== 'Refunded' && (
+                            {pay.status === 'Paid' && (
                               <button
                                 onClick={() => handleRefundPayment(pay.id)}
                                 className="text-xs text-rose-400 border border-rose-500/20 px-2 py-1 rounded-md hover:bg-rose-500 hover:text-white transition-colors cursor-pointer"
@@ -2585,6 +2886,13 @@ export default function Admin() {
                                 {language === 'ar' ? 'استرداد' : 'Refund'}
                               </button>
                             )}
+                            <Link
+                              href={`/invoice/${encodeURIComponent(pay.rawId)}`}
+                              className="text-xs text-primary border border-primary/20 px-2 py-1 rounded-md hover:bg-primary hover:text-white transition-colors"
+                              title={language === 'ar' ? 'عرض الفاتورة الضريبية' : 'View Tax Invoice'}
+                            >
+                              <Eye className="w-3.5 h-3.5 inline" />
+                            </Link>
                           </td>
                         </tr>
                       ))}
@@ -2745,7 +3053,7 @@ export default function Admin() {
                                 {language === 'ar' ? 'مدة الجلسة:' : 'Duration:'}
                               </span>
                               <span className="text-foreground font-bold">
-                                {srv.durationHours || 2} {language === 'ar' ? 'ساعات' : 'hours'}
+                                {srv.durationHours || 2} {language === 'ar' ? ((srv.durationHours || 2) === 1 ? 'ساعة' : 'ساعات') : ((srv.durationHours || 2) === 1 ? 'hour' : 'hours')}
                               </span>
                             </div>
 
@@ -2777,7 +3085,7 @@ export default function Admin() {
 
                         <div className="flex flex-col gap-2 pt-2">
                           <button
-                            onClick={() => handleOpenAvailability(srv.id, language === 'ar' ? (srv.titleAr || srv.title) : srv.title)}
+                            onClick={() => handleOpenAvailability(srv.id, language === 'ar' ? (srv.titleAr || srv.title) : srv.title, 'service')}
                             className="w-full py-2 px-3 bg-primary/10 hover:bg-primary/20 text-primary border border-primary/20 rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
                           >
                             <CalendarIcon className="w-3.5 h-3.5" />
@@ -2810,58 +3118,33 @@ export default function Admin() {
             {/* Coupons Tab Content */}
             {activeTab === 'coupons' && (
               <motion.div
-                initial={{ opacity: 0, y: 10 }}
+                initial={{ opacity: 0, y: 6 }}
                 animate={{ opacity: 1, y: 0 }}
-                className="space-y-6"
+                transition={{ duration: 0.15 }}
               >
-                <div className="flex justify-between items-center">
-                  <h2 className="text-3xl font-cinematic font-bold">{t('admin.coupons')}</h2>
-                  <button 
-                    onClick={() => setIsCouponModalOpen(true)}
-                    className="bg-primary hover:bg-primary-velvet text-white rounded-full px-5 py-2.5 text-sm font-semibold flex items-center gap-2 cursor-pointer transition-colors shadow-lg shadow-primary/10"
-                  >
-                    <Plus className="w-4 h-4" /> {language === 'ar' ? 'إنشاء كوبون' : 'Add Coupon'}
-                  </button>
-                </div>
+                <CouponsTab coupons={coupons} setCoupons={setCoupons} language={language} />
+              </motion.div>
+            )}
 
-                <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-                  {coupons.map((coupon) => (
-                    <div key={coupon.code} className="glass-card p-6 rounded-2xl border border-border/50 flex flex-col justify-between hover:shadow-xl transition-all duration-300">
-                      <div>
-                        <div className="flex justify-between items-start mb-4">
-                          <span className="font-mono text-xl font-bold bg-primary/10 text-primary border border-primary/20 px-3 py-1 rounded-lg">
-                            {coupon.code}
-                          </span>
-                          <span className={`px-2 py-0.5 rounded text-xs font-semibold ${
-                            coupon.status === 'Active' ? 'text-green-400 bg-green-400/10' : 'text-rose-400 bg-rose-400/10'
-                          }`}>
-                            {coupon.status === 'Active' ? (language === 'ar' ? 'نشط' : 'Active') : (language === 'ar' ? 'منتهي' : 'Expired')}
-                          </span>
-                        </div>
-                        <div className="space-y-2 text-sm">
-                          <div className="flex justify-between">
-                            <span className="text-muted-foreground">{language === 'ar' ? 'نسبة الخصم' : 'Discount'}</span>
-                            <span className="font-bold text-foreground">{coupon.discount}%</span>
-                          </div>
-                          <div className="flex justify-between">
-                            <span className="text-muted-foreground">{language === 'ar' ? 'الاستخدام' : 'Usage'}</span>
-                            <span className="font-semibold text-foreground">{coupon.usage} / {coupon.limit}</span>
-                          </div>
-                          <div className="flex justify-between">
-                            <span className="text-muted-foreground">{language === 'ar' ? 'تاريخ الانتهاء' : 'Expiry Date'}</span>
-                            <span className="text-muted-foreground">{coupon.expiry}</span>
-                          </div>
-                        </div>
-                      </div>
-                      <button
-                        onClick={() => handleDeleteCoupon(coupon.code)}
-                        className="mt-6 w-full py-2 border border-rose-500/20 text-rose-500 hover:bg-rose-500 hover:text-white rounded-xl text-xs font-semibold cursor-pointer transition-colors"
-                      >
-                        {language === 'ar' ? 'حذف الكوبون' : 'Delete Coupon'}
-                      </button>
-                    </div>
-                  ))}
-                </div>
+            {/* Reviews Moderation Tab Content */}
+            {activeTab === 'reviews' && (
+              <motion.div
+                initial={{ opacity: 0, y: 6 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ duration: 0.15 }}
+              >
+                <ReviewsTab language={language} />
+              </motion.div>
+            )}
+
+            {/* SaaS Workspace, Stream Pay & Tax Settings Tab */}
+            {activeTab === 'settings' && (
+              <motion.div
+                initial={{ opacity: 0, y: 6 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ duration: 0.15 }}
+              >
+                <SettingsTab language={language} />
               </motion.div>
             )}
 
@@ -2899,7 +3182,7 @@ export default function Admin() {
                       <span>{reportsData.totalRev.toLocaleString()}</span>
                       <SarSymbol className="h-7 w-auto dark:invert shrink-0" />
                     </div>
-                    <span className="text-xs text-muted-foreground">{language === 'ar' ? 'شامل حجوزات الاستوديو والمعدات' : 'Combined studio & gear rentals'}</span>
+                    <span className="text-xs text-muted-foreground">{language === 'ar' ? 'استوديوهات + معدات + خدمات (غير الملغية)' : 'Studios + gear + services (excl. cancelled)'}</span>
                   </div>
                   <div className="glass-card p-6 rounded-2xl relative overflow-hidden">
                     <div className="absolute top-0 right-0 w-24 h-24 bg-primary/5 rounded-full blur-2xl pointer-events-none" />
@@ -2912,17 +3195,21 @@ export default function Admin() {
                   </div>
                   <div className="glass-card p-6 rounded-2xl relative overflow-hidden">
                     <div className="absolute top-0 right-0 w-24 h-24 bg-blue-500/5 rounded-full blur-2xl pointer-events-none" />
-                    <span className="text-xs text-muted-foreground uppercase tracking-wider block mb-2">{language === 'ar' ? 'عائدات المعدات' : 'Equipment Revenue'}</span>
+                    <span className="text-xs text-muted-foreground uppercase tracking-wider block mb-2">{language === 'ar' ? 'عائدات المعدات والخدمات' : 'Equipment & Services'}</span>
                     <div className="flex items-center gap-1.5 text-3xl font-cinematic font-bold text-foreground mb-1">
-                      <span>{reportsData.eqRev.toLocaleString()}</span>
+                      <span>{(reportsData.eqRev + reportsData.srvRev).toLocaleString()}</span>
                       <SarSymbol className="h-7 w-auto dark:invert shrink-0" />
                     </div>
-                    <span className="text-xs text-muted-foreground">{language === 'ar' ? 'تأجير الكاميرات والإضاءة' : 'From gear and accessory rentals'}</span>
+                    <span className="text-xs text-muted-foreground">
+                      {language === 'ar'
+                        ? `معدات ${reportsData.eqRev.toLocaleString()} ر.س · خدمات ${reportsData.srvRev.toLocaleString()} ر.س`
+                        : `Gear ${reportsData.eqRev.toLocaleString()} SAR · Services ${reportsData.srvRev.toLocaleString()} SAR`}
+                    </span>
                   </div>
                   <div className="glass-card p-6 rounded-2xl relative overflow-hidden">
                     <div className="absolute top-0 right-0 w-24 h-24 bg-primary-glow/5 rounded-full blur-2xl pointer-events-none" />
                     <span className="text-xs text-muted-foreground uppercase tracking-wider block mb-2">{language === 'ar' ? 'اجمالي الحجوزات' : 'Total Bookings'}</span>
-                    <span className="text-3xl font-cinematic font-bold block mb-1 text-primary">{(reportsData.activeStudioBookings + reportsData.activeEqBookings).toLocaleString()}</span>
+                    <span className="text-3xl font-cinematic font-bold block mb-1 text-primary">{(reportsData.activeStudioBookings + reportsData.activeEqBookings + reportsData.activeSrvBookings).toLocaleString()}</span>
                     <span className="text-xs text-muted-foreground">{language === 'ar' ? 'الحجوزات المؤكدة والمكتملة' : 'Confirmed and completed bookings'}</span>
                   </div>
                 </div>
@@ -2939,7 +3226,7 @@ export default function Admin() {
                           <div key={idx} className="space-y-2">
                             <div className="flex justify-between text-sm">
                               <span className="font-semibold">{language === 'ar' ? s.nameAr : s.name}</span>
-                              <span className="text-muted-foreground flex items-center gap-1">{s.count} {language === 'ar' ? 'حجوزات' : 'bookings'} | <span className="text-foreground font-bold flex items-center gap-1 inline-flex"><span>{s.revenue.toLocaleString()}</span><SarSymbol className="h-3.5 w-auto dark:invert shrink-0" /></span></span>
+                              <span className="text-muted-foreground flex items-center gap-1">{s.count} {language === 'ar' ? (s.count === 1 ? 'حجز' : 'حجوزات') : (s.count === 1 ? 'booking' : 'bookings')} | <span className="text-foreground font-bold flex items-center gap-1 inline-flex"><span>{s.revenue.toLocaleString()}</span><SarSymbol className="h-3.5 w-auto dark:invert shrink-0" /></span></span>
                             </div>
                             <div className="h-2 bg-foreground/5 rounded-full overflow-hidden">
                               <div className="h-full bg-gradient-to-r from-primary to-primary-accent rounded-full" style={{ width: `${pct}%` }} />
@@ -2963,7 +3250,7 @@ export default function Admin() {
                           <div key={idx} className="space-y-2">
                             <div className="flex justify-between text-sm">
                               <span className="font-semibold">{language === 'ar' ? eq.nameAr : eq.name}</span>
-                              <span className="text-muted-foreground">{eq.count} {language === 'ar' ? 'مرات تأجير' : 'rents'} | <span className="text-foreground font-bold">${Math.round(eq.revenue).toLocaleString()}</span></span>
+                              <span className="text-muted-foreground flex items-center gap-1">{eq.count} {language === 'ar' ? (eq.count === 1 ? 'مرة تأجير' : 'مرات تأجير') : (eq.count === 1 ? 'rent' : 'rents')} | <span className="text-foreground font-bold inline-flex items-center gap-1">{Math.round(eq.revenue).toLocaleString()} <SarSymbol className="h-3.5 w-auto dark:invert shrink-0" /></span></span>
                             </div>
                             <div className="h-2 bg-foreground/5 rounded-full overflow-hidden">
                               <div className="h-full bg-gradient-to-r from-emerald-500 to-teal-400 rounded-full" style={{ width: `${pct}%` }} />
@@ -2997,7 +3284,12 @@ export default function Admin() {
                             <td className="py-4 font-semibold text-foreground">{c.name}</td>
                             <td className="py-4 text-muted-foreground">{c.email}</td>
                             <td className="py-4">{c.count}</td>
-                            <td className="py-4 font-bold text-emerald-400 text-right">${c.spend.toLocaleString()}</td>
+                            <td className="py-4 font-bold text-emerald-400 text-right">
+                              <span className="inline-flex items-center gap-1 justify-end">
+                                {c.spend.toLocaleString()}
+                                <SarSymbol className="h-3.5 w-auto dark:invert shrink-0" />
+                              </span>
+                            </td>
                           </tr>
                         ))}
                         {reportsData.rankedCustomers.length === 0 && (
@@ -3102,7 +3394,10 @@ export default function Admin() {
                   }
 
                   const dayNum = idx + 1 - firstDayIndex
-                  const isAvailable = selectedStudioAvailability.includes(dayData)
+                  const isAvailable =
+                    selectedStudioForAvailability.kind === 'studio'
+                      ? !blockedMaintenanceDates.includes(dayData)
+                      : selectedStudioAvailability.includes(dayData)
 
                   return (
                     <button
@@ -3128,10 +3423,11 @@ export default function Admin() {
               {/* Footer */}
               <div className="flex justify-end gap-3 pt-4 border-t border-zinc-100">
                 <Button 
-                  onClick={() => setSelectedStudioForAvailability(null)}
+                  onClick={handleSaveAvailability}
+                  disabled={isSavingAvailability}
                   className="bg-primary hover:bg-primary-velvet text-white rounded-full px-8 h-10 font-semibold cursor-pointer shadow-lg shadow-primary/10"
                 >
-                  {t('admin.save')}
+                  {isSavingAvailability ? (language === 'ar' ? 'جاري الحفظ...' : 'Saving...') : t('admin.save')}
                 </Button>
               </div>
             </motion.div>
@@ -3245,6 +3541,10 @@ export default function Admin() {
                         <option value="Photography">Photography</option>
                         <option value="Video Production">Video Production</option>
                         <option value="Podcast">Podcast</option>
+                        <option value="Audio">Audio</option>
+                        <option value="Content Creation">Content Creation</option>
+                        <option value="Cyclorama">Cyclorama</option>
+                        <option value="Creative Spaces">Creative Spaces</option>
                       </select>
                     </div>
 
@@ -3300,7 +3600,7 @@ export default function Admin() {
                         value={studioLocation}
                         onChange={e => setStudioLocation(e.target.value)}
                         className="w-full bg-zinc-50 border border-zinc-200 rounded-xl px-4 py-2.5 text-sm focus:outline-none focus:border-primary/50 text-zinc-900"
-                        placeholder="e.g. Downtown, Al Serkal"
+                        placeholder="e.g. Riyadh, Al Olaya"
                       />
                     </div>
 
@@ -3314,8 +3614,52 @@ export default function Admin() {
                         value={studioLocationAr}
                         onChange={e => setStudioLocationAr(e.target.value)}
                         className="w-full bg-zinc-50 border border-zinc-200 rounded-xl px-4 py-2.5 text-sm focus:outline-none focus:border-primary/50 text-zinc-900"
-                        placeholder="مثال: وسط البلد، السركال"
+                        placeholder="مثال: الرياض، حي العليا"
                       />
+                    </div>
+
+                    <div className="space-y-2">
+                      <label className="text-xs font-bold uppercase tracking-wider text-zinc-500">
+                        {language === 'ar' ? 'وقت الفتح - الإغلاق' : 'Operating Hours'}
+                      </label>
+                      <div className="grid grid-cols-2 gap-2">
+                        <input
+                          type="time"
+                          value={studioOpenTime}
+                          onChange={e => setStudioOpenTime(e.target.value)}
+                          className="w-full bg-zinc-50 border border-zinc-200 rounded-xl px-3 py-2 text-sm text-zinc-900"
+                        />
+                        <input
+                          type="time"
+                          value={studioCloseTime}
+                          onChange={e => setStudioCloseTime(e.target.value)}
+                          className="w-full bg-zinc-50 border border-zinc-200 rounded-xl px-3 py-2 text-sm text-zinc-900"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="space-y-2">
+                      <label className="text-xs font-bold uppercase tracking-wider text-zinc-500">
+                        {language === 'ar' ? 'باقة نصف يوم / يوم كامل (اختياري)' : 'Half-Day / Full-Day Package (SAR)'}
+                      </label>
+                      <div className="grid grid-cols-2 gap-2">
+                        <input
+                          type="number"
+                          min="0"
+                          value={studioHalfDayPrice}
+                          onChange={e => setStudioHalfDayPrice(e.target.value)}
+                          placeholder={language === 'ar' ? 'نصف يوم (4س)' : 'Half-day (4h)'}
+                          className="w-full bg-zinc-50 border border-zinc-200 rounded-xl px-3 py-2 text-sm text-zinc-900"
+                        />
+                        <input
+                          type="number"
+                          min="0"
+                          value={studioFullDayPrice}
+                          onChange={e => setStudioFullDayPrice(e.target.value)}
+                          placeholder={language === 'ar' ? 'يوم كامل (8س)' : 'Full-day (8h)'}
+                          className="w-full bg-zinc-50 border border-zinc-200 rounded-xl px-3 py-2 text-sm text-zinc-900"
+                        />
+                      </div>
                     </div>
                   </div>
                 )}
@@ -3496,107 +3840,6 @@ export default function Admin() {
                       {language === 'ar' ? 'حفظ' : 'Save'}
                     </Button>
                   </div>
-                </div>
-              </form>
-            </motion.div>
-          </div>
-        )}
-      </AnimatePresence>
-
-      {/* Add Coupon Modal */}
-      <AnimatePresence>
-        {isCouponModalOpen && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm">
-            <motion.div
-              initial={{ opacity: 0, scale: 0.95, y: 20 }}
-              animate={{ opacity: 1, scale: 1, y: 0 }}
-              exit={{ opacity: 0, scale: 0.95, y: 20 }}
-              className="relative w-full max-w-md overflow-hidden rounded-3xl bg-[#ffffff] border border-zinc-200 text-zinc-900 p-6 md:p-8 space-y-6 shadow-2xl"
-            >
-              <div className="flex items-center justify-between border-b border-zinc-100 pb-4">
-                <h3 className="text-xl font-cinematic font-bold text-zinc-900">
-                  {language === 'ar' ? 'إنشاء كوبون جديد' : 'Create New Coupon'}
-                </h3>
-                <button 
-                  onClick={() => setIsCouponModalOpen(false)}
-                  className="p-2 rounded-full hover:bg-zinc-100 transition-colors cursor-pointer"
-                >
-                  <X className="w-5 h-5 text-zinc-400 hover:text-zinc-700" />
-                </button>
-              </div>
-
-              <form onSubmit={handleAddCouponSubmit} className="space-y-4">
-                <div className="space-y-2">
-                  <label className="text-xs font-bold uppercase tracking-wider text-zinc-500">
-                    {language === 'ar' ? 'رمز الكوبون' : 'Coupon Code'}
-                  </label>
-                  <input 
-                    type="text" 
-                    required
-                    value={couponCode}
-                    onChange={e => setCouponCode(e.target.value)}
-                    className="w-full bg-zinc-50 border border-zinc-200 rounded-xl px-4 py-2.5 text-sm focus:outline-none focus:border-primary/50 text-zinc-900 font-mono uppercase"
-                    placeholder="e.g. SUMMER50"
-                  />
-                </div>
-
-                <div className="space-y-2">
-                  <label className="text-xs font-bold uppercase tracking-wider text-zinc-500">
-                    {language === 'ar' ? 'نسبة الخصم (%)' : 'Discount Percentage (%)'}
-                  </label>
-                  <input 
-                    type="number" 
-                    required
-                    min="1"
-                    max="100"
-                    value={couponDiscount}
-                    onChange={e => setCouponDiscount(Number(e.target.value))}
-                    className="w-full bg-zinc-50 border border-zinc-200 rounded-xl px-4 py-2.5 text-sm focus:outline-none focus:border-primary/50 text-zinc-900"
-                  />
-                </div>
-
-                <div className="space-y-2">
-                  <label className="text-xs font-bold uppercase tracking-wider text-zinc-500">
-                    {language === 'ar' ? 'حد الاستخدام الأقصى' : 'Max Usage Limit'}
-                  </label>
-                  <input 
-                    type="number" 
-                    required
-                    min="1"
-                    value={couponLimit}
-                    onChange={e => setCouponLimit(Number(e.target.value))}
-                    className="w-full bg-zinc-50 border border-zinc-200 rounded-xl px-4 py-2.5 text-sm focus:outline-none focus:border-primary/50 text-zinc-900"
-                  />
-                </div>
-
-                <div className="space-y-2">
-                  <label className="text-xs font-bold uppercase tracking-wider text-zinc-500">
-                    {language === 'ar' ? 'تاريخ الانتهاء' : 'Expiry Date'}
-                  </label>
-                  <input 
-                    type="date" 
-                    required
-                    value={couponExpiry}
-                    onChange={e => setCouponExpiry(e.target.value)}
-                    className="w-full bg-zinc-50 border border-zinc-200 rounded-xl px-4 py-2.5 text-sm focus:outline-none focus:border-primary/50 text-zinc-900"
-                  />
-                </div>
-
-                <div className="flex justify-end gap-3 pt-4 border-t border-zinc-100">
-                  <Button 
-                    type="button"
-                    variant="ghost"
-                    onClick={() => setIsCouponModalOpen(false)}
-                    className="border border-zinc-200 rounded-full px-6 h-10 text-zinc-700 hover:bg-zinc-100 cursor-pointer text-xs"
-                  >
-                    {language === 'ar' ? 'إلغاء' : 'Cancel'}
-                  </Button>
-                  <Button 
-                    type="submit"
-                    className="bg-primary hover:bg-primary-velvet text-white rounded-full px-8 h-10 cursor-pointer text-xs font-semibold shadow-lg shadow-primary/10"
-                  >
-                    {language === 'ar' ? 'إنشاء' : 'Create'}
-                  </Button>
                 </div>
               </form>
             </motion.div>
@@ -4182,6 +4425,107 @@ export default function Admin() {
           </div>
         )}
       </AnimatePresence>
+
+      {/* Confirmation Modal */}
+      <ConfirmActionModal
+        open={confirmState.open}
+        title={confirmState.title}
+        description={confirmState.description}
+        confirmLabel={confirmState.confirmLabel}
+        cancelLabel={language === 'ar' ? 'تراجع' : 'Cancel'}
+        danger={confirmState.danger}
+        loading={confirmState.loading}
+        onConfirm={() => confirmState.onConfirm()}
+        onCancel={() => setConfirmState(prev => ({ ...prev, open: false }))}
+      />
+
+      {/* Booking Details Modal */}
+      <BookingDetailsModal
+        booking={detailBooking}
+        language={language}
+        onClose={() => setDetailBooking(null)}
+      />
+
+      {/* Manual Booking Modal */}
+      <ManualBookingModal
+        open={isManualBookingOpen}
+        studios={studios}
+        language={language}
+        onClose={() => setIsManualBookingOpen(false)}
+        onCreated={loadAllData}
+      />
+
+      {/* Customer Booking History Modal */}
+      {selectedCustomerEmail && (
+        <div className="fixed inset-0 z-[90] flex items-center justify-center p-4 bg-black/70 backdrop-blur-sm">
+          <div className="w-full max-w-2xl rounded-3xl bg-background border border-border p-6 md:p-7 shadow-2xl space-y-5 max-h-[85vh] overflow-y-auto">
+            <div className="flex items-center justify-between border-b border-border pb-4">
+              <div>
+                <h3 className="text-lg font-cinematic font-bold text-foreground">
+                  {language === 'ar' ? 'سجل حجوزات العميل' : 'Customer Booking History'}
+                </h3>
+                <p className="text-xs text-muted-foreground font-mono mt-0.5">{selectedCustomerEmail}</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSelectedCustomerEmail(null)}
+                className="p-2 rounded-full hover:bg-foreground/5 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="space-y-3">
+              {[
+                ...bookings
+                  .filter(b => (b.customer_email || '').toLowerCase() === selectedCustomerEmail.toLowerCase())
+                  .map(b => ({
+                    id: b.id || '',
+                    label: resolveStudioDisplayName(b.studio_id, b.studio_name, b.studio_name_ar, studiosMap, language as 'ar' | 'en'),
+                    date: b.booking_date,
+                    amount: Number(b.total_price || 0),
+                    status: b.status || 'Pending',
+                  })),
+                ...equipmentBookings
+                  .filter(eb => (eb.customer_email || '').toLowerCase() === selectedCustomerEmail.toLowerCase())
+                  .map(eb => ({
+                    id: eb.id || '',
+                    label: (language === 'ar' ? eb.equipment_names_ar : eb.equipment_names || []).join(', ') || (language === 'ar' ? 'تأجير معدات' : 'Equipment Rental'),
+                    date: eb.booking_date,
+                    amount: Number(eb.total_price || 0),
+                    status: eb.status || 'Pending',
+                  })),
+                ...serviceBookings
+                  .filter(sb => (sb.customer_email || '').toLowerCase() === selectedCustomerEmail.toLowerCase())
+                  .map(sb => ({
+                    id: sb.id || '',
+                    label: language === 'ar' ? (sb.service_title_ar || sb.service_title) : sb.service_title,
+                    date: sb.booking_date,
+                    amount: Number(sb.total_price || 0),
+                    status: sb.status || 'Pending',
+                  })),
+              ].map((item, idx) => (
+                <div key={`${item.id}-${idx}`} className="flex items-center justify-between gap-4 p-3.5 rounded-xl border border-border bg-foreground/[0.02]">
+                  <div>
+                    <p className="text-sm font-semibold text-foreground">{item.label}</p>
+                    <p className="text-xs text-muted-foreground mt-0.5">{item.date} · {item.status}</p>
+                  </div>
+                  <div className="flex items-center gap-3">
+                    <span className="text-sm font-bold text-foreground">{item.amount.toLocaleString()} {language === 'ar' ? 'ر.س' : 'SAR'}</span>
+                    {item.id && (
+                      <Link
+                        href={`/invoice/${encodeURIComponent(item.id)}`}
+                        className="text-xs text-primary hover:underline font-semibold"
+                      >
+                        {language === 'ar' ? 'الفاتورة' : 'Invoice'}
+                      </Link>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   </ProtectedRoute>
   )

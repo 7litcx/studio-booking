@@ -10,6 +10,9 @@ export interface StudioBooking {
   customer_name: string
   customer_email: string
   total_price: number
+  subtotal_amount?: number
+  vat_amount?: number
+  payment_method?: 'mada' | 'apple_pay' | 'card' | string
   status: 'Confirmed' | 'Pending' | 'Cancelled' | 'Completed' | string
   time_slots?: string[]
   guest_count?: number
@@ -28,6 +31,9 @@ export interface ServiceBooking {
   customer_name: string
   customer_email: string
   total_price: number
+  subtotal_amount?: number
+  vat_amount?: number
+  payment_method?: 'mada' | 'apple_pay' | 'card' | string
   status: 'Confirmed' | 'Pending' | 'Cancelled' | 'Completed' | string
   coupon_code?: string
   created_at?: string
@@ -45,6 +51,9 @@ export interface EquipmentBooking {
   customer_name: string
   customer_email: string
   total_price: number
+  subtotal_amount?: number
+  vat_amount?: number
+  payment_method?: 'mada' | 'apple_pay' | 'card' | string
   status: 'Confirmed' | 'Pending' | 'Cancelled' | 'Completed' | string
   coupon_code?: string
   created_at?: string

@@ -25,7 +25,7 @@ export const getCachedStudios = (): Studio[] => {
       } catch {}
     }
   }
-  return DEFAULT_STUDIOS
+  return []
 }
 
 export const getCachedEquipment = (): EquipmentItem[] => {
@@ -38,7 +38,7 @@ export const getCachedEquipment = (): EquipmentItem[] => {
       } catch {}
     }
   }
-  return DEFAULT_EQUIPMENT
+  return []
 }
 
 export const safeSetLocalStorage = (key: string, data: unknown) => {
@@ -61,7 +61,7 @@ export const getCachedServices = (): ServiceItem[] => {
       } catch {}
     }
   }
-  return DEFAULT_SERVICES
+  return []
 }
 
 export interface DateAvailability {
@@ -317,14 +317,15 @@ export const getAdminBookings = async (): Promise<{
 export const updateAdminBookingStatus = async (
   kind: 'studio' | 'service' | 'equipment',
   id: string,
-  status: 'Pending' | 'Confirmed' | 'Cancelled' | 'Completed'
+  status: 'Pending' | 'Confirmed' | 'Cancelled' | 'Completed',
+  options?: { is_refund?: boolean; notes?: string }
 ): Promise<boolean> => {
   try {
     const headers = await getAuthHeaders()
     const res = await fetch('/api/admin/bookings', {
       method: 'PATCH',
       headers,
-      body: JSON.stringify({ kind, id, status }),
+      body: JSON.stringify({ kind, id, status, ...options }),
     })
     return res.ok
   } catch {
@@ -356,18 +357,31 @@ export const saveStudios = async (studios: Studio[]): Promise<boolean> => {
   return ok
 }
 
-export const deleteStudio = async (id: string): Promise<boolean> => {
+export const deleteStudioDetailed = async (
+  id: string
+): Promise<{ ok: boolean; conflict?: boolean; error?: string }> => {
   try {
     const headers = await getAuthHeaders()
     const res = await fetch(`/api/admin/studios?id=${encodeURIComponent(id)}`, {
       method: 'DELETE',
       headers
     })
-    return res.ok
+    if (res.ok) return { ok: true }
+    const data = await res.json().catch(() => ({}))
+    return {
+      ok: false,
+      conflict: res.status === 409,
+      error: data.error || 'Failed to delete studio',
+    }
   } catch (e) {
     console.error("deleteStudio error:", e)
-    return false
+    return { ok: false, error: 'Network error' }
   }
+}
+
+export const deleteStudio = async (id: string): Promise<boolean> => {
+  const res = await deleteStudioDetailed(id)
+  return res.ok
 }
 
 // STUDIO CALENDAR AVAILABILITY MANAGEMENT (Returns array of unavailable dates string[])
@@ -517,10 +531,7 @@ export const getCoupons = async (): Promise<Coupon[]> => {
       try { return JSON.parse(stored) } catch {}
     }
   }
-  return [
-    { id: "c1", code: "LUMIERE10", discount: 10, type: "percentage", status: "Active" },
-    { id: "c2", code: "PROMO50", discount: 50, type: "fixed", status: "Active" }
-  ]
+  return []
 }
 
 export const saveCoupon = async (coupon: Coupon): Promise<boolean> => {

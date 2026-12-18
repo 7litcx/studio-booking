@@ -24,20 +24,8 @@ interface Review {
   author_name: string
   rating: number
   comment: string
+  is_approved?: boolean
   created_at: string
-}
-
-const DEFAULT_REVIEWS: Record<string, Review[]> = {
-  "1": [
-    { id: "rev_1", studio_id: "1", author_name: "Sarah M.", rating: 5, comment: "Absolutely stunning setup. The lighting options are world-class, and the crew was helpful.", created_at: "2026-06-15T12:00:00Z" },
-    { id: "rev_2", studio_id: "1", author_name: "احمد العتيبي", rating: 4, comment: "تجربة ممتازة والمكان مجهز بالكامل بأحدث الكاميرات والإضاءة. سأعود بالتأكيد.", created_at: "2026-06-20T14:30:00Z" }
-  ],
-  "2": [
-    { id: "rev_3", studio_id: "2", author_name: "David K.", rating: 5, comment: "Perfect acoustics. Recorded our season finale podcast here and the sound quality is crisp.", created_at: "2026-07-01T09:15:00Z" }
-  ],
-  "3": [
-    { id: "rev_4", studio_id: "3", author_name: "ليلى حسن", rating: 5, comment: "مكان رائع لتصوير الفيديوهات الإعلانية. الديكورات راقية جداً والخدمة ممتازة.", created_at: "2026-07-05T16:45:00Z" }
-  ]
 }
 
 export default function StudioDetails() {
@@ -167,7 +155,7 @@ export default function StudioDetails() {
       }
       setIsFavorited(localFavorites.includes(studioId))
 
-      // 3. Load Reviews
+      // 3. Load Real Approved Reviews
       let loadedReviews: Review[] = []
       if (isSupabaseConfigured && sb) {
         try {
@@ -178,36 +166,21 @@ export default function StudioDetails() {
             .order('created_at', { ascending: false })
 
           if (data && !error) {
-            loadedReviews = data.map((r: any) => ({
-              id: String(r.id),
-              studio_id: String(r.studio_id),
-              author_name: r.author_name || 'Anonymous',
-              rating: Number(r.rating || 5),
-              comment: r.comment || '',
-              created_at: r.created_at || new Date().toISOString()
-            }))
+            loadedReviews = data
+              .filter((r: any) => r.is_approved === undefined || r.is_approved === true)
+              .map((r: any) => ({
+                id: String(r.id),
+                studio_id: String(r.studio_id),
+                author_name: r.author_name || 'Customer',
+                rating: Number(r.rating || 5),
+                comment: r.comment || '',
+                is_approved: r.is_approved,
+                created_at: r.created_at || new Date().toISOString()
+              }))
           }
         } catch (e) {
           console.warn("Could not check reviews table in Supabase:", e)
         }
-      }
-
-      // Check localStorage reviews safely
-      const localReviewsStr = localStorage.getItem(`reviews_${studioId}`)
-      if (localReviewsStr) {
-        try {
-          const parsed = JSON.parse(localReviewsStr)
-          if (Array.isArray(parsed)) {
-            loadedReviews = [...parsed, ...loadedReviews]
-          }
-        } catch {
-          // Ignore invalid JSON
-        }
-      }
-
-      // Default reviews fallback
-      if (loadedReviews.length === 0) {
-        loadedReviews = DEFAULT_REVIEWS[studioId] || []
       }
 
       setReviews(loadedReviews)
@@ -250,6 +223,11 @@ export default function StudioDetails() {
 
   const handleSubmitReview = async (e: React.FormEvent) => {
     e.preventDefault()
+    if (!user) {
+      toast.error(language === 'ar' ? 'يرجى تسجيل الدخول بحساب لديه حجز فعلي لإضافة تقييم' : 'Please sign in with an account that has booked this studio to review')
+      router.push('/login')
+      return
+    }
     if (!newAuthor.trim() || !newComment.trim()) {
       toast.error(language === 'ar' ? 'يرجى ملء جميع الحقول المطلوبة' : 'Please fill all required fields')
       return
@@ -258,48 +236,29 @@ export default function StudioDetails() {
     setIsSubmittingReview(true)
 
     try {
-      if (user) {
-        const res = await submitPublicReview({
-          target_type: 'studio',
-          target_id: studioId,
-          author_name: newAuthor.trim(),
-          rating: newRating,
-          comment: newComment.trim(),
-        })
-        if (res.success && res.review) {
-          setReviews(prev => [res.review, ...prev])
-          toast.success(language === 'ar' ? 'تم تقديم تقييمك بنجاح!' : 'Your review was submitted successfully!')
-          setNewAuthor('')
-          setNewRating(5)
-          setNewComment('')
-          return
-        }
-        toast.error(res.error || (language === 'ar' ? 'تعذر حفظ التقييم' : 'Could not save review'))
-        return
-      }
-
-      const reviewObj: Review = {
-        id: 'rev_' + Date.now(),
-        studio_id: studioId,
+      const res = await submitPublicReview({
+        target_type: 'studio',
+        target_id: studioId,
         author_name: newAuthor.trim(),
         rating: newRating,
         comment: newComment.trim(),
-        created_at: new Date().toISOString()
+      })
+      if (res.success) {
+        toast.success(
+          language === 'ar'
+            ? 'تم استلام تقييمك بنجاح وسيُعرض للجمهور بعد مراجعة إدارة الاستوديو.'
+            : 'Thank you! Your review was submitted and will appear after owner approval.'
+        )
+        setNewAuthor('')
+        setNewRating(5)
+        setNewComment('')
+        return
       }
-
-      let localReviews: Review[] = []
-      try {
-        const parsed = JSON.parse(localStorage.getItem(`reviews_${studioId}`) || '[]')
-        if (Array.isArray(parsed)) localReviews = parsed
-      } catch {
-        localReviews = []
-      }
-      localStorage.setItem(`reviews_${studioId}`, JSON.stringify([reviewObj, ...localReviews]))
-      setReviews(prev => [reviewObj, ...prev])
-      toast.success(language === 'ar' ? 'تم حفظ التقييم محلياً (سجل الدخول للنشر العام)' : 'Review saved locally (sign in to publish)')
-      setNewAuthor('')
-      setNewRating(5)
-      setNewComment('')
+      toast.error(
+        res.error?.includes('booking')
+          ? (language === 'ar' ? 'التقييمات متاحة فقط للعملاء الذين لديهم حجز مؤكد لهذا الاستوديو' : res.error)
+          : (res.error || (language === 'ar' ? 'تعذر حفظ التقييم' : 'Could not save review'))
+      )
     } finally {
       setIsSubmittingReview(false)
     }

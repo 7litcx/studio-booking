@@ -8,7 +8,6 @@ import { Button } from '../components/ui/button'
 import { useLanguage } from '../lib/LanguageContext'
 import { useAuth } from '../lib/AuthContext'
 import {
-  DEFAULT_STUDIOS,
   getStudios,
   getCachedStudios,
   safeSetLocalStorage,
@@ -22,11 +21,16 @@ import { supabase, isSupabaseConfigured } from '../lib/supabaseClient'
 export default function FeaturedStudios() {
   const { t, language } = useLanguage()
   const { user } = useAuth()
-  const [studios, setStudios] = useState<Studio[]>(DEFAULT_STUDIOS)
+  const [studios, setStudios] = useState<Studio[]>([])
+  const [isLoading, setIsLoading] = useState(true)
   const [favorites, setFavorites] = useState<string[]>([])
 
   useEffect(() => {
-    setStudios(getCachedStudios())
+    const cached = getCachedStudios().filter(s => s.isActive !== false)
+    if (cached.length > 0) {
+      setStudios(cached)
+      setIsLoading(false)
+    }
   }, [])
 
   useEffect(() => {
@@ -100,37 +104,42 @@ export default function FeaturedStudios() {
       if (isSupabaseConfigured && sb) {
         try {
           const { data, error } = await sb.from('studios').select('*').order('id', { ascending: true })
-          if (data && !error && data.length > 0) {
-            const mapped: Studio[] = data.map((s: any) => ({
-              id: String(s.id),
-              name: s.name,
-              nameAr: s.name_ar,
-              category: s.category,
-              categoryAr: s.category_ar,
-              desc: s.desc,
-              descAr: s.desc_ar,
-              price: Number(s.price),
-              capacity: Number(s.capacity),
-              rating: Number(s.rating || 5.0),
-              images: s.images || [],
-              amenities: s.amenities || [],
-              amenitiesAr: s.amenities_ar || [],
-              equipment: s.equipment || [],
-              equipmentAr: s.equipment_ar || [],
-              location: s.location || '',
-              locationAr: s.location_ar || ''
-            }))
+          if (data && !error) {
+            const mapped: Studio[] = data
+              .filter((s: any) => s.is_active !== false)
+              .map((s: any) => ({
+                id: String(s.id),
+                name: s.name,
+                nameAr: s.name_ar,
+                category: s.category,
+                categoryAr: s.category_ar,
+                desc: s.desc,
+                descAr: s.desc_ar,
+                price: Number(s.price),
+                capacity: Number(s.capacity),
+                rating: Number(s.rating || 5.0),
+                images: s.images || [],
+                amenities: s.amenities || [],
+                amenitiesAr: s.amenities_ar || [],
+                equipment: s.equipment || [],
+                equipmentAr: s.equipment_ar || [],
+                location: s.location || '',
+                locationAr: s.location_ar || '',
+                isActive: s.is_active !== false,
+              }))
             setStudios(mapped)
             safeSetLocalStorage('cached_studios', mapped)
+            setIsLoading(false)
             return
           }
         } catch (err) {
           console.error('Error loading studios from Supabase:', err)
         }
       }
-      const defaultSts = await getStudios()
+      const defaultSts = (await getStudios()).filter(s => s.isActive !== false)
       setStudios(defaultSts)
       safeSetLocalStorage('cached_studios', defaultSts)
+      setIsLoading(false)
     }
     load()
   }, [])
@@ -175,13 +184,24 @@ export default function FeaturedStudios() {
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-8">
-          {studios.map((studio, index) => {
+          {isLoading && studios.length === 0 ? (
+            [0, 1, 2].map((i) => (
+              <div key={i} className="glass-card rounded-3xl overflow-hidden animate-pulse">
+                <div className="aspect-[16/10] bg-foreground/10" />
+                <div className="p-6 space-y-3">
+                  <div className="h-6 w-2/3 bg-foreground/15 rounded" />
+                  <div className="h-4 w-full bg-foreground/10 rounded" />
+                  <div className="h-8 w-1/3 bg-foreground/10 rounded-full pt-2" />
+                </div>
+              </div>
+            ))
+          ) : studios.map((studio, index) => {
             const studioName = language === 'ar' ? (studio.nameAr || studio.name) : studio.name
             const studioCategory = language === 'ar' ? (studio.categoryAr || studio.category) : studio.category
             const studioImg = studio.images && studio.images[0] ? studio.images[0] : "https://images.unsplash.com/photo-1598488035139-bdbb2231ce04?q=80&w=2070&auto=format&fit=crop"
             const location = language === 'ar'
-              ? (studio.locationAr || studio.location || "وسط البلد")
-              : (studio.location || "Downtown")
+              ? (studio.locationAr || studio.location || "الرياض")
+              : (studio.location || "Riyadh")
             const todayStr = new Date().toISOString().split('T')[0]
             const isUnderMaintenance = Array.isArray(studio.maintenance_periods) &&
               studio.maintenance_periods.some(m => todayStr >= m.start_date && todayStr <= m.end_date)

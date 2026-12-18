@@ -50,7 +50,7 @@ export default function ClientLayout({ children }: { children: React.ReactNode }
     }
   }, [pathname])
 
-  const hideChrome = pathname === '/login'
+  const hideChrome = pathname === '/login' || pathname.startsWith('/admin')
 
   return (
     <div className="flex flex-col min-h-screen bg-background text-foreground selection:bg-primary/30">

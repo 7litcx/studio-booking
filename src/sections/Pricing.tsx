@@ -173,7 +173,7 @@ export default function Pricing() {
         </div>
 
         {/* 3 Plan Cards */}
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-7 items-stretch">
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-7 items-stretch">
           {plans.map((plan, index) => {
             const activePrice = billing === 'monthly' ? plan.monthlyPrice : plan.annualPrice
             const activePeriod = billing === 'monthly' ? t('pricing.perMonth') : t('pricing.perYear')
@@ -183,10 +183,10 @@ export default function Pricing() {
             return (
               <motion.div
                 key={plan.id}
-                initial={{ opacity: 0, y: 24 }}
+                initial={{ opacity: 0, y: 12 }}
                 whileInView={{ opacity: 1, y: 0 }}
-                viewport={{ once: true }}
-                transition={{ duration: 0.5, delay: index * 0.08 }}
+                viewport={{ once: true, amount: 0.05 }}
+                transition={{ duration: 0.35, delay: index * 0.06 }}
                 className={`rounded-3xl p-8 flex flex-col justify-between relative border transition-all ${
                   plan.popular
                     ? 'bg-primary text-white border-primary shadow-[0_24px_60px_rgba(120,28,46,0.28)]'
@@ -321,7 +321,7 @@ export default function Pricing() {
                     <p>{plan.support}</p>
                   </div>
 
-                  <Link href="/login" className="block">
+                  <Link href={`/subscribe?plan=${plan.id}&billing=${billing}`} className="block">
                     <Button
                       size="lg"
                       variant={plan.popular ? 'secondary' : 'outline'}

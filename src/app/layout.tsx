@@ -4,8 +4,8 @@ import Providers from '@/components/Providers'
 import ClientLayout from '@/components/ClientLayout'
 
 export const metadata = {
-  title: 'Lumiere Studios - Premium Creative Spaces',
-  description: 'Reserve photography, videography, podcast, and production studios with a seamless luxury booking experience.',
+  title: 'لوميرا | نظام إدارة وحجز الاستوديوهات',
+  description: 'منصة لوميرا المتكاملة لإدارة وتشغيل وحجز الاستوديوهات والمعدات مع بوابة Stream Pay والفوترة الضريبية.',
 }
 
 export default function RootLayout({
@@ -14,7 +14,7 @@ export default function RootLayout({
   children: React.ReactNode
 }) {
   return (
-    <html lang="en">
+    <html lang="ar" dir="rtl">
       <head>
         <link rel="preconnect" href="https://fonts.googleapis.com" />
         <link rel="preconnect" href="https://fonts.gstatic.com" crossOrigin="anonymous" />
